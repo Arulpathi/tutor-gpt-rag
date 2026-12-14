@@ -27,18 +27,19 @@ TutorGPT is designed as a **modular monolith Python backend** paired with a **Ne
 
 ## 2. Dependency Licensing Review
 
-Before implementing P1 document parsing, PDF parsers and core dependencies were evaluated for licensing compatibility with a network-accessible API backend:
+Before implementing P1 document parsing, core and planned dependencies were verified directly against PyPI package metadata (`license_expression`, `license`, and Trove classifiers):
 
-| Candidate / Package | License | Decision | Rationale |
+| Candidate / Package | Verified PyPI License | Decision | Rationale |
 | :--- | :--- | :--- | :--- |
-| **PyMuPDF (`fitz`)** | **AGPL-3.0** / Commercial | **Rejected** | AGPL-3.0 requires source disclosure over network interaction unless a commercial Artifex license is purchased. |
+| **PyMuPDF (`fitz`)** | **Dual Licensed (`AGPL-3.0` or Artifex Commercial)** | **Rejected** | AGPL-3.0 requires source disclosure over network interaction unless a commercial Artifex license is purchased. |
 | **`pypdf`** | **BSD-3-Clause** | **Selected (Primary PDF)** | Permissive license, pure Python, fast digital text & page extraction with no copyleft obligation. |
-| **`pdfplumber`** | **MIT** | **Selected (Table/Layout Fallback)** | Permissive MIT license (`pdfminer.six` MIT-style); strong table/coordinate extraction where `pypdf` struggles. |
-| **`python-docx`** | **MIT** | **Selected (DOCX)** | Permissive license for post-vertical-slice DOCX support. |
-| **`pytesseract` + Tesseract OCR** | **Apache-2.0** | **Deferred to Post-V1 OCR** | Permissive license; added only after the digital PDF vertical slice is verified. |
-| **FastAPI / Pydantic / SQLAlchemy / Alembic** | **MIT** | **Selected** | Permissive, industry-standard Python backend stack. |
-| **FastEmbed / Qdrant Client / rank-bm25 / Groq SDK** | **Apache-2.0** | **Selected (P1)** | Permissive licensing, lightweight CPU ONNX inference without PyTorch bloat. |
-| **psycopg (`psycopg[binary]`)** | **LGPL-3.0** | **Selected** | Standard PostgreSQL driver; dynamically linked Python database adapter without AGPL network-copyleft triggers. |
+| **`pdfplumber`** | **MIT** (`pdfminer.six`: **MIT**) | **Selected (Table/Layout Fallback)** | Permissive MIT license; strong table/coordinate extraction only if justified by measured `pypdf` failures. |
+| **`python-docx`** | **MIT** | **Planned (Post-V1 DOCX)** | Permissive license for post-vertical-slice DOCX support. |
+| **`pytesseract` + Tesseract OCR** | **Apache-2.0** | **Deferred (Post-V1 OCR)** | Permissive license; added only after the digital PDF vertical slice is verified. |
+| **`fastapi` / `pydantic` / `pydantic-settings` / `SQLAlchemy` / `alembic` / `pytest` / `ruff`** | **MIT** | **Selected** | Permissive, industry-standard Python backend and testing stack. |
+| **`uvicorn` / `httpx`** | **BSD-3-Clause** | **Selected** | Permissive ASGI server and HTTP client stack. |
+| **`fastembed` / `qdrant-client` / `rank-bm25` / `groq` / `pip-audit`** | **Apache-2.0** | **Selected / Planned (P1)** | Permissive licensing, lightweight CPU ONNX inference without PyTorch bloat. |
+| **`psycopg` / `psycopg-binary`** | **LGPL-3.0-only** | **Selected** | Standard PostgreSQL v3 driver; dynamically imported Python database adapter without AGPL network-copyleft triggers. |
 
 > **Repository License:** No final OSS `LICENSE` file is committed during P0; final license selection awaits ownership and full dependency review.
 

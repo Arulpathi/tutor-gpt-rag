@@ -7,11 +7,26 @@
 
 ## Project Origin & Attribution
 
-`tutor-gpt-rag` is a clean-room engineering reconstruction of the original **TutorGPT** academic project concept, built from scratch with production Python backend, RAG, security, evaluation, and CI/CD practices.
+`tutor-gpt-rag` is a clean-room engineering reconstruction inspired by the original **TutorGPT** academic project concept, built from scratch with production Python backend, RAG, security, evaluation, and CI/CD engineering practices.
 
-- **Original Academic Concept Authors:** Arulpathi A, Sharan, Shiva Aravindasamy, Sharan S, and Vaikunt Ramakrishnan.
-- **Clean-Room Engineering Reconstruction:** Arulpathi A (new codebase, modular FastAPI architecture, custom RAG pipeline, security controls, evaluation harness, and Next.js frontend).
+- **Original Academic Project Concept Authors:** Arulpathi A, Sharan, Shiva Aravindasamy, Sharan S, and Vaikunt Ramakrishnan.
+- **Clean-Room Engineering Reconstruction:** Arulpathi A (independently authored P0–P3 implementation; no original code, datasets, or Git history were copied from the original academic repository).
 - **Ownership & Licensing Status:** No final open-source license has been selected yet; repository licensing remains pending final dependency and ownership review.
+
+---
+
+## Implemented (P0) vs. Planned (P1–P3)
+
+- **Implemented in P0:**
+  - FastAPI application factory (`backend/app/main.py`) with zero model downloads or network calls at import time
+  - Non-blocking `GET /health` (liveness) and `GET /ready` (readiness) with bounded DB and Qdrant probes
+  - Validated `Settings` (`pydantic-settings`) including `postgres://` / `postgresql://` -> `postgresql+psycopg://` normalization
+  - Server-generated `request.state.request_id`, structured JSON logging, and sanitized `422`/`500` error envelopes
+  - Non-root Python 3.12 `Dockerfile`, localhost-bound `docker-compose.yml` (PostgreSQL host port `5433` -> internal `5432`, Qdrant `6333`), and GitHub Actions CI
+- **Planned (Not Yet Implemented):**
+  - **P1A:** Anonymous session credentials, PostgreSQL/Alembic schema, secure digital PDF upload & parsing (`pypdf` / `pdfplumber`), and page-aware chunking
+  - **P1B:** `fastembed` (`BAAI/bge-small-en-v1.5`), Qdrant indexing, dense + BM25 + RRF retrieval, and Groq citation-grounded generation
+  - **P2–P3:** 28-question synthetic golden evaluation suite, Next.js App Router + TypeScript + Tailwind UI, and free-tier deployment verification
 
 ---
 

@@ -10,6 +10,20 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 _WEAK_SECRETS = {"", "changeme", "secret", "dev", "development", "test", "placeholder"}
 
 
+def normalize_database_url(url: str) -> str:
+    """Normalize supported database URLs to SQLAlchemy's installed drivers."""
+    value = url.strip()
+    if value.startswith("postgres://"):
+        return "postgresql+psycopg://" + value[len("postgres://") :]
+    if value.startswith("postgresql://"):
+        return "postgresql+psycopg://" + value[len("postgresql://") :]
+    if value.startswith(("postgresql+psycopg://", "sqlite://")):
+        return value
+    raise ValueError(
+        "DATABASE_URL must use sqlite://, postgres://, postgresql://, or postgresql+psycopg://"
+    )
+
+
 class Settings(BaseSettings):
     """Validated runtime settings loaded from environment variables."""
 
@@ -41,12 +55,14 @@ class Settings(BaseSettings):
 
     # Metadata persistence and readiness checks
     database_url: str = Field(default="sqlite:///./tutorgpt.db", min_length=1)
+    db_connect_timeout_seconds: int = Field(default=3, ge=1, le=30)
     readiness_check_db: bool = False
 
     # Vector store configuration (used in P1; never initialized on import)
     qdrant_url: str = Field(default="http://localhost:6333", min_length=1)
     qdrant_api_key: SecretStr | None = None
     qdrant_collection: str = Field(default="tutorgpt_chunks", min_length=1)
+    qdrant_timeout_seconds: float = Field(default=2.0, gt=0.1, le=30.0)
     readiness_check_qdrant: bool = False
 
     # Embedding & LLM configuration (used in P1; never downloaded or called on import)
@@ -74,15 +90,10 @@ class Settings(BaseSettings):
             return [origin.strip() for origin in raw.split(",") if origin.strip()]
         raise ValueError("ALLOWED_ORIGINS must be a list or comma-separated string")
 
-    @field_validator("database_url")
+    @field_validator("database_url", mode="after")
     @classmethod
     def _validate_database_url(cls, value: str) -> str:
-        allowed_prefixes = ("sqlite://", "postgresql://", "postgresql+psycopg://")
-        if not value.startswith(allowed_prefixes):
-            raise ValueError(
-                "DATABASE_URL must use sqlite://, postgresql://, or postgresql+psycopg://"
-            )
-        return value
+        return normalize_database_url(value)
 
     @model_validator(mode="after")
     def _validate_production_invariants(self) -> "Settings":

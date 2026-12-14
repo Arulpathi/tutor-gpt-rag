@@ -49,8 +49,8 @@ Configuration bounds are enforced at startup in `backend/app/core/config.py` and
 
 ## 5. Logging, Secrets & Supply-Chain Hygiene
 
-- **Log Redaction:** `backend/app/core/logging.py` enforces JSON logging with `RedactingFilter`, masking `Bearer` tokens, `gsk_`, `hf_`, `sk-`, `AIza` keys, database DSN passwords, and `api_key`/`secret`/`password` assignments.
-- **No Content Logging:** Raw uploaded text, raw user documents, API credentials, and personal information must never be logged.
-- **Sanitized Errors:** `backend/app/core/errors.py` strips stack traces, internal paths, and raw exception strings from HTTP responses, returning only `error_code`, safe `message`, and `request_id`.
+- **Log Redaction (Defense-in-Depth Only):** `backend/app/core/logging.py` enforces structured JSON logging across application and Uvicorn loggers (`--no-access-log` in Docker so access logs pass through middleware) with `RedactingFilter` masking common patterns (`Bearer` tokens, `gsk_`, `hf_`, `sk-`, `AIza` keys, database DSN passwords, and `api_key`/`secret`/`password` assignments). **Regex redaction is strictly a defense-in-depth guardrail and does NOT guarantee complete PII or secret protection.**
+- **No Content Logging:** Primary privacy protection comes from never passing raw uploaded text, user documents, query strings, headers, API credentials, or personal information to logger calls.
+- **Sanitized Errors & Server-Side Request IDs:** Middleware generates a fresh server-side UUID `request.state.request_id` on every request (ignoring client-supplied IDs). `backend/app/core/errors.py` strips stack traces, raw exception strings, and validation input echoes from HTTP responses, returning only `error_code`, safe `message`, and correlated `request_id` (and logs only the exception class name on unexpected `500` errors).
 - **Production Config Enforcement:** `Settings` rejects `app_env="production"` if `SESSION_SECRET` is missing/weak (<32 chars) or `ALLOWED_ORIGINS` contains `*`.
 - **CI Auditing:** `pip-audit` runs in GitHub Actions on every PR/push.

@@ -16,12 +16,12 @@
   - `Settings` validation (`config.py`), redacting JSON logging (`logging.py`), sanitized error envelopes (`errors.py`).
   - `GET /health` (liveness) and `GET /ready` (readiness with optional DB/Qdrant checks).
   - Zero model downloads or external network calls on module import.
-- [x] **DevOps & Docs:** `Dockerfile` (Python 3.12 non-root), `docker-compose.yml` (Postgres 16 + Qdrant + Backend), `.github/workflows/ci.yml` (`ruff`, `pytest`, `pip-audit`, Docker smoke check), `README.md`, `docs/ARCHITECTURE.md`, `docs/SECURITY.md`.
-- [x] **Local Python 3.12 Verification (`python:3.12-slim` container):**
+- [x] **DevOps & Docs:** `Dockerfile` (Python 3.12 non-root, `--no-access-log`), `docker-compose.yml` (localhost-bound ports, Postgres host `5433` -> `5432`, Qdrant `6333`), `.github/workflows/ci.yml` (`ruff`, `pytest`, `pip-audit`, Docker smoke check), `README.md`, `docs/ARCHITECTURE.md` (PyPI-verified license metadata), `docs/SECURITY.md`.
+- [x] **Local Python 3.12 & Compose Verification:**
   - `ruff check .` & `ruff format --check .` passed (`27` files formatted).
-  - `pytest -v` passed (`20 passed` across startup isolation, config validation, `/health`, `/ready`, sanitized errors, and log redaction).
+  - `pytest -v` passed (`23 passed` across startup isolation, config & Postgres URL normalization, non-blocking `/ready`, server-side `request.state.request_id` correlation on `500`s, Uvicorn logger propagation, and defense-in-depth log redaction).
   - `pip-audit -r requirements-dev.txt` passed (`No known vulnerabilities found`).
-  - `docker build` + container smoke check passed (`GET /health` -> `200 ok`, `GET /ready` -> `200 ready`).
+  - Full Docker Compose smoke test (`postgres:16-alpine` + `qdrant:v1.13.4` + `backend`) passed: `GET /health` -> `200 ok`, `GET /ready` -> `200 ready` with `database: ok` and `qdrant: ok`.
 
 ---
 

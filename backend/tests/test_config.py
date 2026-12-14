@@ -28,6 +28,17 @@ def test_allowed_origins_parses_json_array_string() -> None:
 def test_invalid_database_url_rejected() -> None:
     with pytest.raises(ValidationError):
         Settings(database_url="mysql://user:pass@localhost:3306/db")
+    with pytest.raises(ValidationError):
+        Settings(database_url="postgresql+psycopg2://user:pass@localhost:5432/db")
+
+
+def test_postgres_urls_normalize_to_psycopg_driver() -> None:
+    s1 = Settings(database_url="postgres://user:pass@localhost:5433/tutorgpt")
+    s2 = Settings(database_url="postgresql://user:pass@localhost:5433/tutorgpt")
+    s3 = Settings(database_url="postgresql+psycopg://user:pass@localhost:5433/tutorgpt")
+    assert s1.database_url == "postgresql+psycopg://user:pass@localhost:5433/tutorgpt"
+    assert s2.database_url == "postgresql+psycopg://user:pass@localhost:5433/tutorgpt"
+    assert s3.database_url == "postgresql+psycopg://user:pass@localhost:5433/tutorgpt"
 
 
 def test_invalid_upload_limits_rejected() -> None:
