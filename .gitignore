@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.Python
+build/
+dist/
+.venv/
+venv/
+env/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Local Data, Uploads & Model Caches
+data/local/
+uploads/
+models/
+*.db
+*.sqlite
+*.sqlite3
+
+# Frontend (planned P2)
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

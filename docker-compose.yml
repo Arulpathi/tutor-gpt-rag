@@ -1,0 +1,47 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-tutorgpt}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tutorgpt_local_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-tutorgpt}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-tutorgpt} -d ${POSTGRES_DB:-tutorgpt}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  qdrant:
+    image: qdrant/qdrant:v1.13.4
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    volumes:
+      - qdrant_data:/qdrant/storage
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      APP_ENV: development
+      LOG_LEVEL: INFO
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-tutorgpt}:${POSTGRES_PASSWORD:-tutorgpt_local_dev}@postgres:5432/${POSTGRES_DB:-tutorgpt}
+      QDRANT_URL: http://qdrant:6333
+      READINESS_CHECK_DB: "true"
+      READINESS_CHECK_QDRANT: "true"
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+
+volumes:
+  postgres_data:
+  qdrant_data:

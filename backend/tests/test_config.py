@@ -1,0 +1,63 @@
+"""Tests for application configuration validation."""
+
+import pytest
+from pydantic import SecretStr, ValidationError
+
+from backend.app.core.config import Settings
+
+
+def test_default_settings_load_cleanly() -> None:
+    settings = Settings()
+    assert settings.app_name == "TutorGPT"
+    assert settings.app_env == "development"
+    assert settings.max_upload_bytes == 10 * 1024 * 1024
+    assert settings.max_pdf_pages == 100
+    assert settings.embedding_model == "BAAI/bge-small-en-v1.5"
+
+
+def test_allowed_origins_parses_comma_separated_string() -> None:
+    settings = Settings(allowed_origins="https://app.example.com, http://localhost:3000")
+    assert settings.allowed_origins == ["https://app.example.com", "http://localhost:3000"]
+
+
+def test_allowed_origins_parses_json_array_string() -> None:
+    settings = Settings(allowed_origins='["https://a.example.com", "https://b.example.com"]')
+    assert settings.allowed_origins == ["https://a.example.com", "https://b.example.com"]
+
+
+def test_invalid_database_url_rejected() -> None:
+    with pytest.raises(ValidationError):
+        Settings(database_url="mysql://user:pass@localhost:3306/db")
+
+
+def test_invalid_upload_limits_rejected() -> None:
+    with pytest.raises(ValidationError):
+        Settings(max_upload_bytes=0)
+    with pytest.raises(ValidationError):
+        Settings(max_pdf_pages=-5)
+
+
+def test_production_requires_strong_session_secret() -> None:
+    with pytest.raises(ValidationError):
+        Settings(app_env="production", session_secret=None)
+    with pytest.raises(ValidationError):
+        Settings(app_env="production", session_secret=SecretStr("short"))
+
+
+def test_production_rejects_wildcard_cors_origin() -> None:
+    with pytest.raises(ValidationError):
+        Settings(
+            app_env="production",
+            session_secret=SecretStr("a_very_strong_random_session_secret_value_123456"),
+            allowed_origins="*",
+        )
+
+
+def test_production_accepts_valid_secret_and_origins() -> None:
+    settings = Settings(
+        app_env="production",
+        session_secret=SecretStr("a_very_strong_random_session_secret_value_123456"),
+        allowed_origins="https://tutorgpt.example.com",
+    )
+    assert settings.app_env == "production"
+    assert settings.allowed_origins == ["https://tutorgpt.example.com"]
