@@ -61,6 +61,7 @@ class Settings(BaseSettings):
     max_upload_bytes: int = Field(default=10 * 1024 * 1024, gt=0, le=50 * 1024 * 1024)
     max_multipart_overhead_bytes: int = Field(default=256 * 1024, gt=0, le=2 * 1024 * 1024)
     max_documents_per_session: int = Field(default=5, ge=1, le=50)
+    max_failed_documents_per_session: int = Field(default=5, ge=1, le=50)
     max_session_storage_bytes: int = Field(default=25 * 1024 * 1024, gt=0, le=200 * 1024 * 1024)
     max_pdf_pages: int = Field(default=100, gt=0, le=500)
     max_image_pixels: int = Field(default=25_000_000, gt=0, le=100_000_000)
@@ -68,7 +69,10 @@ class Settings(BaseSettings):
     max_chunks_per_doc: int = Field(default=600, gt=0, le=5_000)
     chunk_target_tokens: int = Field(default=384, ge=32, le=480)
     chunk_overlap_tokens: int = Field(default=64, ge=0, le=256)
+    model_max_input_tokens: int = Field(default=512, ge=64, le=8192)
     parser_timeout_seconds: int = Field(default=30, gt=0, le=300)
+    stale_processing_timeout_seconds: int = Field(default=120, ge=10, le=3600)
+    session_cleanup_interval_seconds: int = Field(default=300, ge=10, le=86400)
     max_concurrent_ingestions: int = Field(default=2, ge=1, le=16)
     temp_upload_dir: str | None = None
 

@@ -1,4 +1,4 @@
-"""Bounded in-memory sliding-window rate limiter."""
+"""Bounded process-local sliding-window rate limiter."""
 
 import threading
 import time
@@ -6,12 +6,18 @@ from collections import deque
 
 
 class SlidingWindowRateLimiter:
-    """Thread-safe sliding-window rate limiter with bounded bucket storage."""
+    """Thread-safe process-local sliding-window rate limiter with bounded bucket storage."""
 
     def __init__(self, *, max_keys: int = 10_000) -> None:
         self._max_keys = max_keys
         self._lock = threading.Lock()
         self._buckets: dict[str, deque[float]] = {}
+
+    @property
+    def tracked_key_count(self) -> int:
+        """Return number of currently tracked rate-limit buckets."""
+        with self._lock:
+            return len(self._buckets)
 
     def check_and_record(
         self,
@@ -28,7 +34,7 @@ class SlidingWindowRateLimiter:
             if len(self._buckets) >= self._max_keys and key not in self._buckets:
                 self._evict_stale(cutoff)
 
-            bucket = self._buckets.setdefault(key, deque())
+            bucket = self._buckets.setdefault(key, deque(maxlen=limit))
             while bucket and bucket[0] <= cutoff:
                 bucket.popleft()
 
@@ -43,6 +49,6 @@ class SlidingWindowRateLimiter:
         stale_keys = [k for k, dq in self._buckets.items() if not dq or dq[-1] <= cutoff]
         for k in stale_keys:
             del self._buckets[k]
-        if len(self._buckets) >= self._max_keys:
+        while len(self._buckets) >= self._max_keys:
             oldest_key = next(iter(self._buckets))
             del self._buckets[oldest_key]

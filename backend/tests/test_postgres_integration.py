@@ -1,6 +1,7 @@
 """Real PostgreSQL integration tests for migrations, constraints, and cascade deletion."""
 
 import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
 from uuid import UUID
@@ -160,3 +161,83 @@ def test_postgres_expired_session_cleanup_cascades(tmp_path: Path) -> None:
                 )
                 is None
             )
+
+
+def test_postgres_concurrent_quota_and_duplicate_upload_atomicity(tmp_path: Path) -> None:
+    assert _PG_URL is not None
+    _run_alembic_upgrade(_PG_URL)
+
+    settings = Settings(
+        app_env="test",
+        database_url=_PG_URL,
+        max_documents_per_session=1,
+        max_concurrent_ingestions=4,
+        upload_rate_limit=20,
+        temp_upload_dir=str(tmp_path / "pg_uploads_conc"),
+    )
+    app = create_app(settings)
+
+    with TestClient(app) as client:
+        sess_resp = client.post("/api/v1/sessions")
+        assert sess_resp.status_code == 201
+        csrf = sess_resp.json()["csrf_token"]
+        cookies = dict(client.cookies)
+
+        pdf_a = make_digital_pdf_bytes(["Concurrent Postgres upload A."])
+        pdf_b = make_digital_pdf_bytes(["Concurrent Postgres upload B."])
+
+        def _post_doc(name: str, data: bytes) -> int:
+            with TestClient(app) as worker_client:
+                for ck, cv in cookies.items():
+                    worker_client.cookies.set(ck, cv)
+                r = worker_client.post(
+                    "/api/v1/documents",
+                    files={"file": (name, data, "application/pdf")},
+                    headers={"X-CSRF-Token": csrf},
+                )
+                return r.status_code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f1 = pool.submit(_post_doc, "a.pdf", pdf_a)
+            f2 = pool.submit(_post_doc, "b.pdf", pdf_b)
+            statuses = sorted([f1.result(), f2.result()])
+        assert statuses == [201, 422]
+
+        # Also verify concurrent duplicate upload on a fresh session with quota=5
+        sess_2 = client.post("/api/v1/sessions")
+        csrf_2 = sess_2.json()["csrf_token"]
+        cookies_2 = dict(client.cookies)
+        app_dup = create_app(
+            Settings(
+                app_env="test",
+                database_url=_PG_URL,
+                max_documents_per_session=5,
+                max_concurrent_ingestions=4,
+                upload_rate_limit=20,
+                temp_upload_dir=str(tmp_path / "pg_uploads_dup"),
+            )
+        )
+        shared_pdf = make_digital_pdf_bytes(["Concurrent duplicate Postgres PDF payload."])
+
+        def _post_dup(name: str) -> int:
+            with TestClient(app_dup) as wc:
+                for ck, cv in cookies_2.items():
+                    wc.cookies.set(ck, cv)
+                r = wc.post(
+                    "/api/v1/documents",
+                    files={"file": (name, shared_pdf, "application/pdf")},
+                    headers={"X-CSRF-Token": csrf_2},
+                )
+                return r.status_code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            d1 = pool.submit(_post_dup, "dup1.pdf")
+            d2 = pool.submit(_post_dup, "dup2.pdf")
+            dup_statuses = sorted([d1.result(), d2.result()])
+        assert dup_statuses == [201, 409]
+
+        client.delete("/api/v1/sessions/current", headers={"X-CSRF-Token": csrf})
+        with TestClient(app_dup) as cleanup_client:
+            for ck, cv in cookies_2.items():
+                cleanup_client.cookies.set(ck, cv)
+            cleanup_client.delete("/api/v1/sessions/current", headers={"X-CSRF-Token": csrf_2})

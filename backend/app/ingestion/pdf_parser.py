@@ -26,6 +26,16 @@ class ParsedPdfResult:
     pages: list[ExtractedPage]
 
 
+async def _terminate_and_reap(proc: asyncio.subprocess.Process) -> None:
+    if proc.returncode is not None:
+        return
+    try:
+        proc.kill()
+    except ProcessLookupError:
+        return
+    await proc.wait()
+
+
 async def parse_pdf_isolated(
     pdf_path: Path,
     *,
@@ -34,7 +44,7 @@ async def parse_pdf_isolated(
     timeout_seconds: int,
     worker_cmd: list[str] | None = None,
 ) -> ParsedPdfResult:
-    """Parse PDF inside a cancellable child subprocess with hard timeout cleanup."""
+    """Parse PDF inside a cancellable child subprocess with guaranteed termination."""
     cmd = worker_cmd or [
         sys.executable,
         "-m",
@@ -56,13 +66,14 @@ async def parse_pdf_isolated(
             timeout=timeout_seconds,
         )
     except TimeoutError as exc:
-        if proc.returncode is None:
-            proc.kill()
-            await proc.wait()
+        await _terminate_and_reap(proc)
         raise GatewayTimeoutError(
             "Document parsing exceeded the allowed processing timeout.",
             error_code="PARSER_TIMEOUT",
         ) from exc
+    except BaseException:
+        await asyncio.shield(_terminate_and_reap(proc))
+        raise
 
     if proc.returncode != 0 or not stdout_bytes:
         raise UnprocessableEntityError(

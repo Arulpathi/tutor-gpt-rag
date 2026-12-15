@@ -1,4 +1,4 @@
-"""Server-issued anonymous session credentials, CSRF checks, and cleanup."""
+"""Server-issued anonymous session credentials, CSRF/Origin checks, and cleanup."""
 
 import hashlib
 import hmac
@@ -6,13 +6,13 @@ import secrets
 from datetime import UTC, datetime, timedelta
 
 from fastapi import Depends, Request, Response
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import Settings
 from backend.app.core.errors import ForbiddenError, UnauthorizedError
 from backend.app.storage.database import get_db
-from backend.app.storage.models import SessionRecord, utc_now
+from backend.app.storage.models import DocumentRecord, SessionRecord, utc_now
 
 _STATE_CHANGING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
@@ -95,6 +95,32 @@ def purge_expired_sessions(db: Session, *, now: datetime | None = None) -> int:
     return int(result.rowcount or 0)
 
 
+def recover_stale_documents(
+    db: Session,
+    *,
+    stale_after_seconds: int,
+    now: datetime | None = None,
+) -> int:
+    """Transition interrupted uploaded/parsing documents past cutoff to failed state."""
+    current_time = now or utc_now()
+    cutoff = current_time - timedelta(seconds=stale_after_seconds)
+    result = db.execute(
+        update(DocumentRecord)
+        .where(
+            DocumentRecord.status.in_(("uploaded", "parsing")),
+            DocumentRecord.updated_at <= cutoff,
+        )
+        .values(
+            status="failed",
+            error_code="INTERRUPTED_PROCESSING",
+            error_message="Document processing was interrupted before completion.",
+            updated_at=current_time,
+        )
+    )
+    db.commit()
+    return int(result.rowcount or 0)
+
+
 def create_new_session(db: Session, settings: Settings) -> tuple[SessionRecord, str]:
     """Create and persist a new anonymous session, returning (record, raw_token)."""
     raw_token, csrf_token = generate_session_credentials()
@@ -111,6 +137,26 @@ def create_new_session(db: Session, settings: Settings) -> tuple[SessionRecord, 
     db.commit()
     db.refresh(record)
     return record, raw_token
+
+
+def verify_request_origin(request: Request, settings: Settings) -> None:
+    """Reject cross-site Origin or Sec-Fetch-Site requests on sensitive mutations."""
+    sec_fetch_site = (request.headers.get("Sec-Fetch-Site") or "").strip().lower()
+    if sec_fetch_site == "cross-site":
+        raise ForbiddenError(
+            "Cross-site state-changing request rejected.",
+            error_code="CSRF_ORIGIN_DENIED",
+        )
+
+    origin = (request.headers.get("Origin") or "").strip()
+    if origin:
+        request_origin = f"{request.url.scheme}://{request.url.netloc}"
+        allowed = set(settings.allowed_origins) | {request_origin}
+        if "*" not in allowed and origin not in allowed:
+            raise ForbiddenError(
+                "Request origin is not permitted.",
+                error_code="CSRF_ORIGIN_DENIED",
+            )
 
 
 def _extract_bearer_token(request: Request) -> str | None:
@@ -131,22 +177,7 @@ def _verify_origin_and_csrf(
     if request.method.upper() not in _STATE_CHANGING_METHODS:
         return
 
-    sec_fetch_site = (request.headers.get("Sec-Fetch-Site") or "").strip().lower()
-    if sec_fetch_site == "cross-site":
-        raise ForbiddenError(
-            "Cross-site state-changing request rejected.",
-            error_code="CSRF_ORIGIN_DENIED",
-        )
-
-    origin = (request.headers.get("Origin") or "").strip()
-    if origin:
-        request_origin = f"{request.url.scheme}://{request.url.netloc}"
-        allowed = set(settings.allowed_origins) | {request_origin}
-        if "*" not in allowed and origin not in allowed:
-            raise ForbiddenError(
-                "Request origin is not permitted.",
-                error_code="CSRF_ORIGIN_DENIED",
-            )
+    verify_request_origin(request, settings)
 
     csrf_header = (request.headers.get("X-CSRF-Token") or "").strip()
     csrf_cookie = (request.cookies.get(settings.session_csrf_cookie_name) or "").strip()

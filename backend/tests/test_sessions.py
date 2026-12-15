@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from backend.app.core.config import Settings
+from backend.app.core.rate_limit import SlidingWindowRateLimiter
 from backend.app.core.security import hash_session_token
 from backend.app.main import create_app
 from backend.app.storage.database import Base
@@ -141,3 +142,26 @@ def test_session_creation_rate_limit_enforced(tmp_path: Path) -> None:
         assert limited.status_code == 429
         assert limited.json()["error_code"] == "RATE_LIMIT_EXCEEDED"
         assert "Retry-After" in limited.headers
+
+
+def test_session_create_rejects_cross_site_and_disallowed_origin(tmp_path: Path) -> None:
+    app, _ = _build_session_app(tmp_path)
+    with TestClient(app) as client:  # type: ignore[arg-type]
+        cross_site = client.post("/api/v1/sessions", headers={"Sec-Fetch-Site": "cross-site"})
+        assert cross_site.status_code == 403
+        assert cross_site.json()["error_code"] == "CSRF_ORIGIN_DENIED"
+
+        bad_origin = client.post(
+            "/api/v1/sessions",
+            headers={"Origin": "https://attacker.example.com"},
+        )
+        assert bad_origin.status_code == 403
+        assert bad_origin.json()["error_code"] == "CSRF_ORIGIN_DENIED"
+
+
+def test_rate_limiter_bounds_tracked_key_growth() -> None:
+    limiter = SlidingWindowRateLimiter(max_keys=3)
+    for idx in range(10):
+        allowed, _ = limiter.check_and_record(f"ip-{idx}", limit=5, window_seconds=60)
+        assert allowed is True
+    assert limiter.tracked_key_count <= 3

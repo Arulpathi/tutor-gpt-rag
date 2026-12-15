@@ -2,6 +2,7 @@
 
 import asyncio
 import sys
+from datetime import timedelta
 from pathlib import Path
 
 import httpx
@@ -13,7 +14,7 @@ from backend.app.core.config import Settings
 from backend.app.ingestion.pdf_parser import ParsedPdfResult, parse_pdf_isolated
 from backend.app.main import create_app
 from backend.app.storage.database import Base
-from backend.app.storage.models import DocumentChunkRecord, DocumentRecord
+from backend.app.storage.models import DocumentChunkRecord, DocumentRecord, SessionRecord, utc_now
 from backend.tests.pdf_fixtures import (
     make_digital_pdf_bytes,
     make_encrypted_pdf_bytes,
@@ -27,11 +28,13 @@ def _build_docs_app(
     max_upload_bytes: int = 10 * 1024 * 1024,
     max_multipart_overhead_bytes: int = 256 * 1024,
     max_documents_per_session: int = 5,
+    max_failed_documents_per_session: int = 5,
     max_session_storage_bytes: int = 25 * 1024 * 1024,
     max_pdf_pages: int = 100,
     upload_rate_limit: int = 20,
     max_concurrent_ingestions: int = 2,
     parser_timeout_seconds: int = 15,
+    stale_processing_timeout_seconds: int = 120,
     pdf_parser: object | None = None,
 ) -> tuple[object, Settings, Path]:
     db_path = tmp_path / "docs_test.db"
@@ -43,12 +46,14 @@ def _build_docs_app(
         max_upload_bytes=max_upload_bytes,
         max_multipart_overhead_bytes=max_multipart_overhead_bytes,
         max_documents_per_session=max_documents_per_session,
+        max_failed_documents_per_session=max_failed_documents_per_session,
         max_session_storage_bytes=max_session_storage_bytes,
         max_pdf_pages=max_pdf_pages,
         upload_rate_limit=upload_rate_limit,
         rate_limit_window_seconds=60,
         max_concurrent_ingestions=max_concurrent_ingestions,
         parser_timeout_seconds=parser_timeout_seconds,
+        stale_processing_timeout_seconds=stale_processing_timeout_seconds,
     )
     app = create_app(settings, pdf_parser=pdf_parser)  # type: ignore[arg-type]
     Base.metadata.create_all(bind=app.state.db_engine)
@@ -420,3 +425,121 @@ async def test_ingestion_concurrency_limit_rejects_excess_simultaneous_uploads(
         release.set()
         r1 = await t1
         assert r1.status_code == 201
+
+
+def test_failed_document_retention_is_bounded_and_allows_valid_uploads(tmp_path: Path) -> None:
+    app, _, _ = _build_docs_app(
+        tmp_path,
+        max_documents_per_session=2,
+        max_failed_documents_per_session=2,
+        upload_rate_limit=20,
+    )
+    with TestClient(app) as client:  # type: ignore[arg-type]
+        headers = _create_session_headers(client)
+        for idx in range(4):
+            bad_bytes = f"%PDF-1.7\ncorrupt-{idx}".encode()
+            r = client.post(
+                "/api/v1/documents",
+                files={"file": (f"bad_{idx}.pdf", bad_bytes, "application/pdf")},
+                headers=headers,
+            )
+            assert r.status_code == 422
+
+        listed = client.get("/api/v1/documents").json()["items"]
+        assert len(listed) == 2
+        assert all(d["status"] == "failed" for d in listed)
+
+        good_pdf = make_digital_pdf_bytes(["Valid synthetic document after bounded failures."])
+        ok_resp = client.post(
+            "/api/v1/documents",
+            files={"file": ("good.pdf", good_pdf, "application/pdf")},
+            headers=headers,
+        )
+        assert ok_resp.status_code == 201
+
+
+def test_startup_recovers_stale_parsing_documents(tmp_path: Path) -> None:
+    app, settings, _ = _build_docs_app(tmp_path, stale_processing_timeout_seconds=30)
+    with app.state.db_session_factory() as db:  # type: ignore[attr-defined]
+        sess = SessionRecord(
+            token_hash="a" * 64,
+            csrf_token="csrf",
+            created_at=utc_now(),
+            expires_at=utc_now() + timedelta(hours=1),
+            last_seen_at=utc_now(),
+        )
+        db.add(sess)
+        db.flush()
+        stale_doc = DocumentRecord(
+            session_id=sess.id,
+            filename="interrupted.pdf",
+            content_type="application/pdf",
+            content_sha256="b" * 64,
+            file_size_bytes=512,
+            status="parsing",
+            created_at=utc_now() - timedelta(minutes=10),
+            updated_at=utc_now() - timedelta(minutes=10),
+        )
+        db.add(stale_doc)
+        db.commit()
+        stale_id = stale_doc.id
+
+    app2 = create_app(settings)
+    with TestClient(app2):
+        with app2.state.db_session_factory() as db:
+            recovered = db.scalar(select(DocumentRecord).where(DocumentRecord.id == stale_id))
+            assert recovered is not None
+            assert recovered.status == "failed"
+            assert recovered.error_code == "INTERRUPTED_PROCESSING"
+
+
+@pytest.mark.anyio
+async def test_delete_during_parsing_does_not_resurrect_document(tmp_path: Path) -> None:
+    parsing_started = asyncio.Event()
+    allow_finish = asyncio.Event()
+
+    async def slow_parser(_pdf_path: Path, **_kwargs: object) -> ParsedPdfResult:
+        parsing_started.set()
+        await allow_finish.wait()
+        from backend.app.ingestion.pdf_parser import ExtractedPage
+
+        return ParsedPdfResult(
+            page_count=1,
+            extracted_char_count=30,
+            pages=[ExtractedPage(page_number=1, text="Synthetic content deleted mid-parse.")],
+        )
+
+    app, _, upload_dir = _build_docs_app(tmp_path, pdf_parser=slow_parser)
+    pdf_bytes = make_digital_pdf_bytes(["Delete race test synthetic page."])
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as ac:
+        sess = await ac.post("/api/v1/sessions")
+        csrf = sess.json()["csrf_token"]
+
+        upload_task = asyncio.create_task(
+            ac.post(
+                "/api/v1/documents",
+                files={"file": ("race.pdf", pdf_bytes, "application/pdf")},
+                headers={"X-CSRF-Token": csrf},
+            )
+        )
+        await parsing_started.wait()
+        docs = (await ac.get("/api/v1/documents")).json()["items"]
+        assert len(docs) == 1
+        doc_id = docs[0]["id"]
+
+        del_resp = await ac.delete(
+            f"/api/v1/documents/{doc_id}",
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert del_resp.status_code == 200
+
+        allow_finish.set()
+        upload_resp = await upload_task
+        assert upload_resp.status_code == 404
+        assert (await ac.get("/api/v1/documents")).json()["total"] == 0
+        with app.state.db_session_factory() as db:  # type: ignore[attr-defined]
+            assert db.scalar(select(DocumentChunkRecord)) is None
+
+    assert not list(upload_dir.glob("*"))
+    assert app.state.ingestion_semaphore._value == 2  # type: ignore[attr-defined]

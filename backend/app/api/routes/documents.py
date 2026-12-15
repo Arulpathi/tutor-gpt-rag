@@ -3,12 +3,15 @@
 import asyncio
 import logging
 import tempfile
+from functools import partial
 from pathlib import Path
 from uuid import UUID
 
+import anyio
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile, status
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, sessionmaker
 
 from backend.app.core.config import Settings
 from backend.app.core.errors import (
@@ -18,11 +21,13 @@ from backend.app.core.errors import (
     PayloadTooLargeError,
     RateLimitError,
     ServiceBusyError,
+    UnauthorizedError,
     UnprocessableEntityError,
 )
 from backend.app.core.rate_limit import SlidingWindowRateLimiter
-from backend.app.core.security import get_client_identifier, get_current_session
-from backend.app.ingestion.chunker import chunk_pages
+from backend.app.core.security import ensure_utc, get_client_identifier, get_current_session
+from backend.app.ingestion.chunker import DocumentChunkData, chunk_pages
+from backend.app.ingestion.pdf_parser import ParsedPdfResult
 from backend.app.ingestion.validation import sanitize_display_filename, stream_upload_to_temp
 from backend.app.schemas.documents import (
     DocumentChunkListResponse,
@@ -73,53 +78,48 @@ def _get_owned_document(
     return doc
 
 
-@router.post("", response_model=DocumentResponse, status_code=status.HTTP_201_CREATED)
-async def upload_document(
-    request: Request,
-    file: UploadFile = File(...),
-    session: SessionRecord = Depends(get_current_session),
-    db: Session = Depends(get_db),
-) -> DocumentResponse:
-    """Validate, parse, chunk, and persist an uploaded digital PDF for the active session."""
-    settings: Settings = request.app.state.settings
-    limiter: SlidingWindowRateLimiter = request.app.state.rate_limiter
-    client_id = get_client_identifier(request)
-
-    allowed, retry_after = limiter.check_and_record(
-        f"upload:{session.id}:{client_id}",
-        limit=settings.upload_rate_limit,
-        window_seconds=settings.rate_limit_window_seconds,
+def _prune_excess_failed_documents(
+    db: Session,
+    *,
+    session_id: UUID,
+    max_failed_records: int,
+) -> None:
+    failed_ids = list(
+        db.scalars(
+            select(DocumentRecord.id)
+            .where(
+                DocumentRecord.session_id == session_id,
+                DocumentRecord.status == "failed",
+            )
+            .order_by(DocumentRecord.updated_at.asc(), DocumentRecord.created_at.asc())
+        )
     )
-    if not allowed:
-        raise RateLimitError(
-            "Document upload rate limit exceeded.",
-            retry_after_seconds=retry_after,
-        )
+    excess = len(failed_ids) - (max_failed_records - 1)
+    if excess > 0:
+        db.execute(delete(DocumentRecord).where(DocumentRecord.id.in_(failed_ids[:excess])))
 
-    semaphore: asyncio.Semaphore = request.app.state.ingestion_semaphore
-    try:
-        await asyncio.wait_for(semaphore.acquire(), timeout=0.05)
-    except TimeoutError as exc:
-        raise ServiceBusyError() from exc
 
-    temp_path: Path | None = None
-    doc: DocumentRecord | None = None
-    try:
-        display_name = sanitize_display_filename(file.filename)
-        upload_dir = (
-            Path(settings.temp_upload_dir)
-            if settings.temp_upload_dir
-            else Path(tempfile.gettempdir()) / "tutorgpt_uploads"
+def _reserve_document_slot(
+    session_factory: sessionmaker[Session],
+    *,
+    session_id: UUID,
+    display_name: str,
+    content_sha256: str,
+    file_size: int,
+    settings: Settings,
+) -> UUID:
+    """Atomically lock session row, prune failed docs, enforce quotas, and create record."""
+    with session_factory() as db:
+        session_row = db.scalar(
+            select(SessionRecord).where(SessionRecord.id == session_id).with_for_update()
         )
-        temp_path, file_size, content_sha256 = await stream_upload_to_temp(
-            file,
-            temp_dir=upload_dir,
-            max_bytes=settings.max_upload_bytes,
-        )
+        now = utc_now()
+        if session_row is None or ensure_utc(session_row.expires_at) <= now:
+            raise UnauthorizedError("Session is invalid or expired.")
 
         existing = db.scalar(
             select(DocumentRecord).where(
-                DocumentRecord.session_id == session.id,
+                DocumentRecord.session_id == session_id,
                 DocumentRecord.content_sha256 == content_sha256,
             )
         )
@@ -130,14 +130,20 @@ async def upload_document(
                     error_code="DUPLICATE_DOCUMENT",
                 )
             db.delete(existing)
-            db.commit()
+            db.flush()
+
+        _prune_excess_failed_documents(
+            db,
+            session_id=session_id,
+            max_failed_records=settings.max_failed_documents_per_session,
+        )
 
         quota_row = db.execute(
             select(
                 func.count(DocumentRecord.id),
                 func.coalesce(func.sum(DocumentRecord.file_size_bytes), 0),
             ).where(
-                DocumentRecord.session_id == session.id,
+                DocumentRecord.session_id == session_id,
                 DocumentRecord.status != "failed",
             )
         ).one()
@@ -155,9 +161,8 @@ async def upload_document(
                 error_code="SESSION_STORAGE_QUOTA_EXCEEDED",
             )
 
-        now = utc_now()
         doc = DocumentRecord(
-            session_id=session.id,
+            session_id=session_id,
             filename=display_name,
             content_type="application/pdf",
             content_sha256=content_sha256,
@@ -167,27 +172,49 @@ async def upload_document(
             updated_at=now,
         )
         db.add(doc)
-        db.commit()
-        db.refresh(doc)
+        try:
+            db.flush()
+        except IntegrityError as exc:
+            db.rollback()
+            raise ConflictError(
+                "A document with identical content already exists in this session.",
+                error_code="DUPLICATE_DOCUMENT",
+            ) from exc
 
         doc.status = "parsing"
         doc.updated_at = utc_now()
         db.commit()
+        return doc.id
 
-        parser_fn = request.app.state.pdf_parser
-        parsed = await parser_fn(
-            temp_path,
-            max_pages=settings.max_pdf_pages,
-            max_extracted_chars=settings.max_extracted_chars_per_doc,
-            timeout_seconds=settings.parser_timeout_seconds,
+
+def _finalize_document_parsed(
+    session_factory: sessionmaker[Session],
+    *,
+    document_id: UUID,
+    session_id: UUID,
+    parsed: ParsedPdfResult,
+    chunks: list[DocumentChunkData],
+) -> DocumentResponse:
+    """Persist chunks and mark document parsed if session/document are still active."""
+    with session_factory() as db:
+        session_row = db.scalar(
+            select(SessionRecord).where(SessionRecord.id == session_id).with_for_update()
         )
-        chunks = chunk_pages(
-            parsed.pages,
-            document_id=doc.id,
-            target_tokens=settings.chunk_target_tokens,
-            overlap_tokens=settings.chunk_overlap_tokens,
-            max_chunks=settings.max_chunks_per_doc,
+        now = utc_now()
+        if session_row is None or ensure_utc(session_row.expires_at) <= now:
+            raise UnauthorizedError("Session expired before document ingestion completed.")
+
+        doc = db.scalar(
+            select(DocumentRecord).where(
+                DocumentRecord.id == document_id,
+                DocumentRecord.session_id == session_id,
+            )
         )
+        if doc is None:
+            raise NotFoundError(
+                "Document was deleted before processing completed.",
+                error_code="DOCUMENT_NOT_FOUND",
+            )
 
         chunk_records = [
             DocumentChunkRecord(
@@ -213,30 +240,177 @@ async def upload_document(
         db.commit()
         db.refresh(doc)
         return _to_document_response(doc)
+
+
+def _mark_document_failed(
+    session_factory: sessionmaker[Session],
+    *,
+    document_id: UUID,
+    session_id: UUID,
+    error_code: str,
+    error_message: str,
+) -> None:
+    """Persist sanitized failure metadata if document still exists."""
+    with session_factory() as db:
+        doc = db.scalar(
+            select(DocumentRecord).where(
+                DocumentRecord.id == document_id,
+                DocumentRecord.session_id == session_id,
+            )
+        )
+        if doc is None:
+            return
+        doc.status = "failed"
+        doc.error_code = error_code[:64]
+        doc.error_message = error_message[:500]
+        doc.updated_at = utc_now()
+        db.commit()
+
+
+@router.post("", response_model=DocumentResponse, status_code=status.HTTP_201_CREATED)
+async def upload_document(
+    request: Request,
+    file: UploadFile = File(...),
+    session: SessionRecord = Depends(get_current_session),
+    db: Session = Depends(get_db),
+) -> DocumentResponse:
+    """Validate, parse, chunk, and persist an uploaded digital PDF for the active session."""
+    del db  # Dedicated short-lived worker sessions avoid blocking the event loop.
+    settings: Settings = request.app.state.settings
+    session_factory: sessionmaker[Session] = request.app.state.db_session_factory
+    limiter: SlidingWindowRateLimiter = request.app.state.rate_limiter
+    client_id = get_client_identifier(request)
+
+    allowed, retry_after = limiter.check_and_record(
+        f"upload:{session.id}:{client_id}",
+        limit=settings.upload_rate_limit,
+        window_seconds=settings.rate_limit_window_seconds,
+    )
+    if not allowed:
+        raise RateLimitError(
+            "Document upload rate limit exceeded.",
+            retry_after_seconds=retry_after,
+        )
+
+    semaphore: asyncio.Semaphore = request.app.state.ingestion_semaphore
+    try:
+        await asyncio.wait_for(semaphore.acquire(), timeout=0.05)
+    except TimeoutError as exc:
+        raise ServiceBusyError() from exc
+
+    temp_path: Path | None = None
+    doc_id: UUID | None = None
+    try:
+        display_name = sanitize_display_filename(file.filename)
+        upload_dir = (
+            Path(settings.temp_upload_dir)
+            if settings.temp_upload_dir
+            else Path(tempfile.gettempdir()) / "tutorgpt_uploads"
+        )
+        temp_path, file_size, content_sha256 = await stream_upload_to_temp(
+            file,
+            temp_dir=upload_dir,
+            max_bytes=settings.max_upload_bytes,
+        )
+
+        doc_id = await anyio.to_thread.run_sync(
+            partial(
+                _reserve_document_slot,
+                session_factory,
+                session_id=session.id,
+                display_name=display_name,
+                content_sha256=content_sha256,
+                file_size=file_size,
+                settings=settings,
+            )
+        )
+
+        parser_fn = request.app.state.pdf_parser
+        parsed = await parser_fn(
+            temp_path,
+            max_pages=settings.max_pdf_pages,
+            max_extracted_chars=settings.max_extracted_chars_per_doc,
+            timeout_seconds=settings.parser_timeout_seconds,
+        )
+        chunks = await anyio.to_thread.run_sync(
+            partial(
+                chunk_pages,
+                parsed.pages,
+                document_id=doc_id,
+                target_tokens=settings.chunk_target_tokens,
+                overlap_tokens=settings.chunk_overlap_tokens,
+                max_model_tokens=settings.model_max_input_tokens,
+                max_chunks=settings.max_chunks_per_doc,
+            )
+        )
+
+        return await anyio.to_thread.run_sync(
+            partial(
+                _finalize_document_parsed,
+                session_factory,
+                document_id=doc_id,
+                session_id=session.id,
+                parsed=parsed,
+                chunks=chunks,
+            )
+        )
     except AppError as exc:
-        if doc is not None:
-            db.rollback()
-            doc.status = "failed"
-            doc.error_code = exc.error_code[:64]
-            doc.error_message = exc.message[:500]
-            doc.updated_at = utc_now()
-            db.commit()
+        if doc_id is not None:
+            await anyio.to_thread.run_sync(
+                partial(
+                    _mark_document_failed,
+                    session_factory,
+                    document_id=doc_id,
+                    session_id=session.id,
+                    error_code=exc.error_code,
+                    error_message=exc.message,
+                )
+            )
+        raise
+    except asyncio.CancelledError:
+        if doc_id is not None:
+            try:
+                await asyncio.shield(
+                    anyio.to_thread.run_sync(
+                        partial(
+                            _mark_document_failed,
+                            session_factory,
+                            document_id=doc_id,
+                            session_id=session.id,
+                            error_code="INGESTION_CANCELLED",
+                            error_message="Document ingestion was cancelled.",
+                        )
+                    )
+                )
+            except Exception:
+                pass
         raise
     except Exception as exc:
         logger.error("Unexpected document ingestion failure type=%s", type(exc).__name__)
-        if doc is not None:
-            db.rollback()
-            doc.status = "failed"
-            doc.error_code = "INGESTION_FAILED"
-            doc.error_message = "Document processing failed."
-            doc.updated_at = utc_now()
-            db.commit()
+        if doc_id is not None:
+            await anyio.to_thread.run_sync(
+                partial(
+                    _mark_document_failed,
+                    session_factory,
+                    document_id=doc_id,
+                    session_id=session.id,
+                    error_code="INGESTION_FAILED",
+                    error_message="Document processing failed.",
+                )
+            )
         raise AppError("Failed to process uploaded document.") from exc
     finally:
-        await file.close()
-        if temp_path is not None:
-            temp_path.unlink(missing_ok=True)
-        semaphore.release()
+        try:
+            await file.close()
+        except Exception:
+            logger.warning("Failed to close uploaded file handle cleanly")
+        try:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
+        except Exception:
+            logger.warning("Failed to remove temporary upload file")
+        finally:
+            semaphore.release()
 
 
 @router.get("", response_model=DocumentListResponse, status_code=status.HTTP_200_OK)

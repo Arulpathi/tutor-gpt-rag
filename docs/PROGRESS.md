@@ -23,10 +23,10 @@
 - [x] **Synthetic Corpus & Documentation:** Reproducible corpus generator (`scripts/generate_synthetic_corpus.py`), synthetic PDFs in `data/samples/`, `docs/API.md`, updated `README.md`, `docs/ARCHITECTURE.md`, and `docs/SECURITY.md`.
 - [x] **Local Python 3.12, PostgreSQL & Compose Verification:**
   - `ruff check .` & `ruff format --check .` passed (`50` files formatted).
-  - Unit/SQLite `pytest -v` passed (`53 passed, 2 skipped` when `TEST_POSTGRES_URL` unset).
-  - Real PostgreSQL 16 integration `pytest -v backend/tests/test_postgres_integration.py` passed (`2 passed`: Alembic `upgrade head`, DB unique/check constraints, session delete cascade, expired-session cleanup cascade).
+  - Unit/SQLite `pytest -v` passed (`60 passed, 3 skipped` when `TEST_POSTGRES_URL` unset).
+  - Real PostgreSQL 16 integration `pytest -v backend/tests/test_postgres_integration.py` passed (`3 passed`: Alembic `upgrade head`, DB unique/check constraints, session/expired-session cascades, and concurrent `FOR UPDATE` quota + duplicate upload atomicity).
   - `pip-audit -r requirements-dev.txt` passed (`No known vulnerabilities found`).
-  - Full Docker Compose smoke check (`postgres:16-alpine` + `qdrant:v1.13.4` + `backend`) passed (`alembic upgrade head`, `GET /health` `200`, `GET /ready` `200`, session create -> upload `cs204_lecture_notes.pdf` (`4` pages, `5` chunks) -> list chunks -> session delete).
+  - Full Docker Compose smoke check (`postgres:16-alpine` + `qdrant:v1.13.4` + `backend`) passed (`alembic upgrade head`, `GET /health` `200`, `GET /ready` `200`).
 
 ---
 

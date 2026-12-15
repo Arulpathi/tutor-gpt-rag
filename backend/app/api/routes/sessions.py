@@ -14,6 +14,7 @@ from backend.app.core.security import (
     get_current_session,
     purge_expired_sessions,
     set_session_cookies,
+    verify_request_origin,
 )
 from backend.app.schemas.sessions import SessionDeleteResponse, SessionResponse
 from backend.app.storage.database import get_db
@@ -56,6 +57,7 @@ def create_session(
 ) -> SessionResponse:
     """Issue a new anonymous server-backed session credential via HttpOnly cookie."""
     settings: Settings = request.app.state.settings
+    verify_request_origin(request, settings)
     limiter: SlidingWindowRateLimiter = request.app.state.rate_limiter
     client_id = get_client_identifier(request)
     allowed, retry_after = limiter.check_and_record(

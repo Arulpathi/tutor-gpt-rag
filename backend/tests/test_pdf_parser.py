@@ -1,5 +1,6 @@
 """Tests for isolated PDF parsing, rejection rules, and timeout termination."""
 
+import asyncio
 import sys
 from pathlib import Path
 
@@ -128,3 +129,41 @@ async def test_parse_kills_timed_out_subprocess_worker(tmp_path: Path) -> None:
             worker_cmd=[sys.executable, "-c", "import time; time.sleep(10)"],
         )
     assert exc_info.value.error_code == "PARSER_TIMEOUT"
+
+
+@pytest.mark.anyio
+async def test_parse_cancelling_task_terminates_and_reaps_subprocess(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from backend.app.ingestion import pdf_parser
+
+    dummy_pdf = tmp_path / "cancel.pdf"
+    dummy_pdf.write_bytes(make_digital_pdf_bytes(["Valid synthetic content for cancel test."]))
+
+    spawned: list[asyncio.subprocess.Process] = []
+    real_exec = asyncio.create_subprocess_exec
+
+    async def tracking_exec(*args: object, **kwargs: object) -> asyncio.subprocess.Process:
+        proc = await real_exec(*args, **kwargs)
+        spawned.append(proc)
+        return proc
+
+    monkeypatch.setattr(pdf_parser.asyncio, "create_subprocess_exec", tracking_exec)
+
+    task = asyncio.create_task(
+        pdf_parser.parse_pdf_isolated(
+            dummy_pdf,
+            max_pages=10,
+            max_extracted_chars=100_000,
+            timeout_seconds=30,
+            worker_cmd=[sys.executable, "-c", "import time; time.sleep(10)"],
+        )
+    )
+    await asyncio.sleep(0.15)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert len(spawned) == 1
+    assert spawned[0].returncode is not None

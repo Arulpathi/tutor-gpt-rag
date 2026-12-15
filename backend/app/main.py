@@ -4,12 +4,14 @@ import asyncio
 import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from uuid import uuid4
 
+import anyio
 from fastapi import FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import OperationalError, ProgrammingError
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from backend.app.api.routes import documents, health, sessions
@@ -17,6 +19,7 @@ from backend.app.core.config import Settings, get_settings
 from backend.app.core.errors import register_exception_handlers
 from backend.app.core.logging import configure_logging, redact_sensitive_text, request_id_ctx
 from backend.app.core.rate_limit import SlidingWindowRateLimiter
+from backend.app.core.security import purge_expired_sessions, recover_stale_documents
 from backend.app.ingestion.pdf_parser import ParsedPdfResult, parse_pdf_isolated
 from backend.app.schemas.errors import ErrorResponse
 from backend.app.storage.database import build_db_engine, build_session_factory
@@ -92,6 +95,16 @@ class UploadRequestSizeLimitMiddleware:
         await response(scope, receive, send)
 
 
+def _run_maintenance_cycle(session_factory, stale_after_seconds: int) -> None:
+    try:
+        with session_factory() as db:
+            recover_stale_documents(db, stale_after_seconds=stale_after_seconds)
+            purge_expired_sessions(db)
+    except (OperationalError, ProgrammingError):
+        # Schema may not be migrated yet in standalone/health-only runs.
+        logger.debug("Skipping startup/periodic DB maintenance before schema initialization")
+
+
 def create_app(
     settings: Settings | None = None,
     *,
@@ -108,9 +121,28 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
+        await anyio.to_thread.run_sync(
+            _run_maintenance_cycle,
+            db_session_factory,
+            resolved_settings.stale_processing_timeout_seconds,
+        )
+
+        async def _periodic_cleanup() -> None:
+            while True:
+                await asyncio.sleep(resolved_settings.session_cleanup_interval_seconds)
+                await anyio.to_thread.run_sync(
+                    _run_maintenance_cycle,
+                    db_session_factory,
+                    resolved_settings.stale_processing_timeout_seconds,
+                )
+
+        cleanup_task = asyncio.create_task(_periodic_cleanup())
         try:
             yield
         finally:
+            cleanup_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await cleanup_task
             engine = getattr(app_instance.state, "db_engine", None)
             if engine is not None:
                 engine.dispose()
