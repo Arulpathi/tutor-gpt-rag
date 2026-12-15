@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import secrets
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
@@ -238,6 +239,26 @@ def create_app(
         started = time.perf_counter()
         status_code = 500
         try:
+            proxy_secret = resolved_settings.proxy_shared_secret
+            if (
+                proxy_secret is not None
+                and request.url.path.startswith("/api/v1")
+                and request.method != "OPTIONS"
+            ):
+                supplied = request.headers.get("x-tutorgpt-proxy-secret", "")
+                if not secrets.compare_digest(supplied, proxy_secret.get_secret_value()):
+                    status_code = status.HTTP_403_FORBIDDEN
+                    response = JSONResponse(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        content=ErrorResponse(
+                            error_code="FORBIDDEN_DIRECT_ACCESS",
+                            message="Direct unauthenticated API access is disabled.",
+                            request_id=req_id,
+                        ).model_dump(),
+                    )
+                    response.headers["X-Request-ID"] = req_id
+                    return response
+
             response = await call_next(request)
             status_code = response.status_code
             response.headers["X-Request-ID"] = req_id

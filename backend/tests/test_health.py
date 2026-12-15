@@ -120,3 +120,67 @@ async def test_slow_sync_db_probe_does_not_block_health_endpoint() -> None:
     assert health_resp.status_code == 200
     assert health_elapsed < 0.18
     assert ready_resp.status_code == 200
+
+
+def test_production_ready_rejects_skipped_probes() -> None:
+    from pydantic import SecretStr
+
+    settings = Settings(
+        app_env="production",
+        session_secret=SecretStr("a_very_strong_random_session_secret_value_123456"),
+        proxy_shared_secret=SecretStr("a_very_strong_proxy_shared_secret_value_123"),
+        database_url="postgresql+psycopg://u:p@localhost/db",
+        qdrant_mode="remote",
+        qdrant_api_key=SecretStr("qdrant-key"),
+        readiness_check_db=True,
+        readiness_check_qdrant=True,
+        allowed_origins="https://tutorgpt.example.com",
+        session_cookie_secure=True,
+    )
+    app = create_app(
+        settings,
+        db_probe=lambda _s, _e: "ok",
+        qdrant_probe=lambda _s: "skipped",
+    )
+    client = TestClient(app)
+    resp = client.get("/ready")
+    assert resp.status_code == 503
+    assert resp.json()["status"] == "not_ready"
+
+
+@pytest.mark.anyio
+async def test_qdrant_readiness_checks_collections_with_api_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pydantic import SecretStr
+
+    from backend.app.api.routes.health import check_qdrant_readiness
+
+    captured: dict[str, object] = {}
+
+    class _MockClient:
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        async def __aenter__(self) -> "_MockClient":
+            return self
+
+        async def __aexit__(self, *_args: object) -> None:
+            pass
+
+        async def get(self, url: str, headers: dict[str, str] | None = None) -> httpx.Response:
+            captured["url"] = url
+            captured["headers"] = headers or {}
+            return httpx.Response(status_code=401)
+
+    monkeypatch.setattr(httpx, "AsyncClient", _MockClient)
+    settings = Settings(
+        app_env="test",
+        readiness_check_qdrant=True,
+        qdrant_url="https://cluster.example.cloud.qdrant.io:6333",
+        qdrant_api_key=SecretStr("secret-qdrant-key"),
+    )
+    status_result = await check_qdrant_readiness(settings)
+    assert captured["url"] == "https://cluster.example.cloud.qdrant.io:6333/collections"
+    assert captured["headers"] == {"api-key": "secret-qdrant-key"}
+    assert status_result == "unavailable"

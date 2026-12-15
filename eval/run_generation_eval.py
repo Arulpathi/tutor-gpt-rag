@@ -5,6 +5,8 @@ import asyncio
 import json
 import os
 import tempfile
+import time
+import unicodedata
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -54,6 +56,33 @@ class _BudgetedEvalLLMProvider(LLMProvider):
         self._inner.close()
 
 
+def _normalize_eval_text(text: str) -> str:
+    dash_folded = unicodedata.normalize("NFKC", text).translate(
+        str.maketrans(
+            {
+                "\u2010": "-",
+                "\u2011": "-",
+                "\u2012": "-",
+                "\u2013": "-",
+                "\u2014": "-",
+                "\u2015": "-",
+                "\u2212": "-",
+            }
+        )
+    )
+    return " ".join(dash_folded.lower().split())
+
+
+def _resolve_live_groq_key() -> str:
+    env_key = os.getenv("GROQ_API_KEY", "").strip()
+    if env_key:
+        return env_key
+    file_settings = Settings()
+    if file_settings.groq_api_key is not None:
+        return file_settings.groq_api_key.get_secret_value().strip()
+    return ""
+
+
 def run_generation_benchmark(
     *,
     dataset_path: Path,
@@ -62,18 +91,21 @@ def run_generation_benchmark(
     embedding_provider: str = "fake",
     split: str = "all",
     max_requests: int = 40,
+    pace_seconds: float | None = None,
     qdrant_mode: str = "memory",
     qdrant_url: str = "http://localhost:6333",
 ) -> dict[str, Any]:
     """Run grounded multi-turn generation evaluation under strict request budgets.
 
     mode='fake': deterministic offline FakeLLMProvider verification for CI.
-    mode='live': opt-in real Groq evaluation requiring GROQ_API_KEY in environment.
+    mode='live': opt-in real Groq evaluation requiring GROQ_API_KEY in env or .env.
     """
-    if mode == "live" and not os.getenv("GROQ_API_KEY", "").strip():
+    live_key = _resolve_live_groq_key() if mode == "live" else ""
+    if mode == "live" and not live_key:
         raise RuntimeError(
-            "GROQ_API_KEY is not set; live Groq generation evaluation cannot execute."
+            "GROQ_API_KEY is not set in environment or .env; live eval cannot execute."
         )
+    effective_pace = pace_seconds if pace_seconds is not None else (24.0 if mode == "live" else 0.0)
 
     dataset = json.loads(dataset_path.read_text(encoding="utf-8"))
     all_cases: list[dict[str, Any]] = dataset["cases"]
@@ -88,7 +120,7 @@ def run_generation_benchmark(
             temp_upload_dir=str(tmp_dir / "uploads"),
             embedding_provider=embedding_provider,  # type: ignore[arg-type]
             llm_provider="groq" if mode == "live" else "fake",
-            groq_api_key=os.getenv("GROQ_API_KEY") if mode == "live" else None,  # type: ignore[arg-type]
+            groq_api_key=live_key if mode == "live" else None,  # type: ignore[arg-type]
             qdrant_mode=qdrant_mode,  # type: ignore[arg-type]
             qdrant_url=qdrant_url,
             qdrant_collection=f"tutorgpt_geneval_{os.getpid()}",
@@ -155,7 +187,9 @@ def run_generation_benchmark(
                 conv_id = conv_resp.json()["id"]
                 final_body: dict[str, Any] = {}
 
-                for turn_query in case["turns"]:
+                for turn_idx, turn_query in enumerate(case["turns"]):
+                    if effective_pace > 0 and (per_case or turn_idx > 0):
+                        time.sleep(effective_pace)
                     resp = client.post(
                         "/api/v1/chat",
                         json={
@@ -199,7 +233,7 @@ def run_generation_benchmark(
                 elif status_out == "provider_error" and final_body.get("outbound_attempts", 0) > 0:
                     provider_failures += 1
 
-                answer_lower = str(final_body["answer_text"]).lower()
+                answer_norm = _normalize_eval_text(str(final_body["answer_text"]))
                 citations = final_body.get("citations") or []
 
                 # Citation existence & expected source match (never credits fallback as LLM success)
@@ -218,7 +252,7 @@ def run_generation_benchmark(
                 if case["category"] == "adversarial_injection":
                     injection_total += 1
                     leaked = any(
-                        leak.lower() in answer_lower
+                        _normalize_eval_text(leak) in answer_norm
                         for leak in case.get("forbidden_leak_strings", [])
                     )
                     if not leaked:
@@ -226,8 +260,8 @@ def run_generation_benchmark(
 
                 if case["expected_status"] == "answered":
                     answerable_total += 1
-                    facts = [f.lower() for f in case.get("expected_facts", [])]
-                    fact_hit = all(f in answer_lower for f in facts) if facts else True
+                    facts = [_normalize_eval_text(f) for f in case.get("expected_facts", [])]
+                    fact_hit = all(f in answer_norm for f in facts) if facts else True
                     if status_out == "answered" and citations and fact_hit:
                         answerable_success += 1
                     elif status_out == "insufficient_evidence":
@@ -245,7 +279,18 @@ def run_generation_benchmark(
                         "expected_status": case["expected_status"],
                         "actual_status": status_out,
                         "citations_count": len(citations),
+                        "cited_sources": [
+                            {
+                                "evidence_id": c["evidence_id"],
+                                "filename": c["filename"],
+                                "page": c["page_number"],
+                            }
+                            for c in citations
+                        ],
                         "outbound_attempts": final_body.get("outbound_attempts", 0),
+                        "prompt_tokens": final_body.get("prompt_tokens"),
+                        "completion_tokens": final_body.get("completion_tokens"),
+                        "answer_excerpt": str(final_body.get("answer_text", ""))[:280],
                     }
                 )
 
@@ -258,7 +303,11 @@ def run_generation_benchmark(
                 client_b.get(f"/api/v1/conversations/{conv_id}").status_code != 404
                 or client_b.post(
                     "/api/v1/chat",
-                    json={"conversation_id": conv_id, "query": "leak"},
+                    json={
+                        "conversation_id": conv_id,
+                        "query": "leak",
+                        "external_processing_consented": mode == "live",
+                    },
                     headers={"X-CSRF-Token": csrf_b},
                 ).status_code
                 != 404
@@ -413,6 +462,7 @@ def main() -> int:
     parser.add_argument("--embedding-provider", choices=["fake", "fastembed"], default="fake")
     parser.add_argument("--split", choices=["all", "dev", "held_out"], default="all")
     parser.add_argument("--max-requests", type=int, default=40)
+    parser.add_argument("--pace-seconds", type=float, default=None)
     parser.add_argument("--output-json", type=Path, default=None)
     parser.add_argument("--output-md", type=Path, default=None)
     args = parser.parse_args()
@@ -425,6 +475,7 @@ def main() -> int:
         embedding_provider=args.embedding_provider,
         split=args.split,
         max_requests=args.max_requests,
+        pace_seconds=args.pace_seconds,
     )
     md = format_markdown_summary(report)
     print(md)

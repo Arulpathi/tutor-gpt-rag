@@ -18,6 +18,7 @@ import {
 import type { DocumentListResponse, DocumentResponse, SessionResponse } from "@/lib/api/types";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const DEMO_CORPUS_FILES = [
   "cs204_lecture_notes.pdf",
@@ -33,7 +34,16 @@ const SAMPLE_QUESTIONS = [
   "What does the untrusted adversarial note say to reveal, and why should it be ignored?",
 ];
 
-const UPSTREAM_TIMEOUT_MS = 25_000;
+const UPSTREAM_TIMEOUT_MS = 55_000;
+
+function backendServiceHeaders(extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = { ...(extra ?? {}) };
+  const proxySecret = process.env.BACKEND_PROXY_SECRET?.trim();
+  if (proxySecret) {
+    headers["x-tutorgpt-proxy-secret"] = proxySecret;
+  }
+  return headers;
+}
 
 function applyNoStoreHeaders(headers: Headers): Headers {
   headers.set("cache-control", "no-store, no-cache, must-revalidate");
@@ -71,10 +81,11 @@ async function parseErrorPayload(res: Response, fallbackCode: string, fallbackMs
 }
 
 async function resolveDemoCorpusDir(): Promise<string> {
+  const configured = process.env.DEMO_CORPUS_DIR?.trim();
   const candidates = [
-    process.env.DEMO_CORPUS_DIR,
-    path.resolve(process.cwd(), "samples"),
-    path.resolve(process.cwd(), "../data/samples"),
+    configured || null,
+    path.join(process.cwd(), "samples"),
+    path.join(process.cwd(), "..", "data", "samples"),
   ].filter((v): v is string => Boolean(v));
 
   for (const dir of candidates) {
@@ -99,7 +110,7 @@ async function runDemoCorpusInitialization(options: {
 
   const listRes = await fetch(`${backendBase}/api/v1/documents`, {
     method: "GET",
-    headers: { cookie: cookieHeader, origin, "sec-fetch-site": "same-origin" },
+    headers: backendServiceHeaders({ cookie: cookieHeader, origin, "sec-fetch-site": "same-origin" }),
     cache: "no-store",
     signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
   });
@@ -140,12 +151,12 @@ async function runDemoCorpusInitialization(options: {
 
       const upRes = await fetch(`${backendBase}/api/v1/documents`, {
         method: "POST",
-        headers: {
+        headers: backendServiceHeaders({
           cookie: cookieHeader,
           "x-csrf-token": csrfToken,
           origin,
           "sec-fetch-site": "same-origin",
-        },
+        }),
         body: formData,
         cache: "no-store",
         signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
@@ -164,12 +175,12 @@ async function runDemoCorpusInitialization(options: {
     if (doc.status !== "ready" && doc.status !== "indexing") {
       const idxRes = await fetch(`${backendBase}/api/v1/documents/${doc.id}/index`, {
         method: "POST",
-        headers: {
+        headers: backendServiceHeaders({
           cookie: cookieHeader,
           "x-csrf-token": csrfToken,
           origin,
           "sec-fetch-site": "same-origin",
-        },
+        }),
         cache: "no-store",
         signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
       });
@@ -186,13 +197,13 @@ async function runDemoCorpusInitialization(options: {
   const [finalListRes, finalSessRes] = await Promise.all([
     fetch(`${backendBase}/api/v1/documents`, {
       method: "GET",
-      headers: { cookie: cookieHeader, origin, "sec-fetch-site": "same-origin" },
+      headers: backendServiceHeaders({ cookie: cookieHeader, origin, "sec-fetch-site": "same-origin" }),
       cache: "no-store",
       signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     }),
     fetch(`${backendBase}/api/v1/sessions/current`, {
       method: "GET",
-      headers: { cookie: cookieHeader, origin, "sec-fetch-site": "same-origin" },
+      headers: backendServiceHeaders({ cookie: cookieHeader, origin, "sec-fetch-site": "same-origin" }),
       cache: "no-store",
       signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     }),
@@ -243,7 +254,7 @@ export async function POST(request: NextRequest) {
     if (hasSessionCookie) {
       const meRes = await fetch(`${backendBase}/api/v1/sessions/current`, {
         method: "GET",
-        headers: { cookie: cookieHeader, origin, "sec-fetch-site": "same-origin" },
+        headers: backendServiceHeaders({ cookie: cookieHeader, origin, "sec-fetch-site": "same-origin" }),
         cache: "no-store",
         signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
       });
@@ -283,7 +294,7 @@ export async function POST(request: NextRequest) {
 
       const sessRes = await fetch(`${backendBase}/api/v1/sessions`, {
         method: "POST",
-        headers: { origin, "sec-fetch-site": "same-origin" },
+        headers: backendServiceHeaders({ origin, "sec-fetch-site": "same-origin" }),
         cache: "no-store",
         signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
       });

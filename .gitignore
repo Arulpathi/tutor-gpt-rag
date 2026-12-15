@@ -18,6 +18,7 @@ htmlcov/
 .env
 .env.*
 !.env.example
+!.env.production.example
 
 # Local Data, Uploads & Model Caches
 data/local/
@@ -35,9 +36,11 @@ frontend/test-results/
 frontend/playwright-report/
 frontend/coverage/
 frontend/.env*
+!frontend/.env.production.example
 
 # OS & Editors
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
+.neon

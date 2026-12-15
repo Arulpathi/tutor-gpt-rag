@@ -18,6 +18,7 @@ class SessionResponse(BaseModel):
     max_documents: int
     max_storage_bytes: int
     max_upload_bytes: int
+    public_demo_only: bool = False
 
 
 class SessionDeleteResponse(BaseModel):

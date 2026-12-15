@@ -73,8 +73,10 @@ export function LandingOnboarding({
               Grounded PDF Q&amp;A with Inspectable Source Citations
             </h1>
             <p className="mt-3 text-sm sm:text-base text-[var(--text-secondary)] leading-relaxed">
-              Start a private temporary session in one click with our sample CS204 course PDFs,
-              or open a blank workspace to upload your own non-confidential digital PDFs.
+              Start a private temporary session in one click with our sample CS204 &amp; Retrieval
+              PDFs. Public deployments run in synthetic-demo-only mode by default (`PUBLIC_DEMO_ONLY_MODE=true`);
+              arbitrary PDF uploads are enabled only in self-hosted/local environments with
+              non-confidential files.
             </p>
 
             <div className="mt-6 flex flex-wrap items-center gap-3">

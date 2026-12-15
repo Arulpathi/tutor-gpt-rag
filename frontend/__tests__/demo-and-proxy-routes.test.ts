@@ -193,4 +193,51 @@ describe("Proxy and Demo Route Security Hardening", () => {
     expect(b1.uploaded_count).toBe(0);
     expect(b1.indexed_count).toBe(3);
   });
+
+  it("forwards BACKEND_PROXY_SECRET header cleanly to FastAPI without exposing it to callers", async () => {
+    process.env.BACKEND_PROXY_SECRET = "service-secret-xyz-123";
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ session_id: "s1", csrf_token: "tok" }), {
+        status: 201,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const req = new NextRequest("http://127.0.0.1:3000/api/v1/sessions", {
+      method: "POST",
+    });
+    const res = await proxyPost(req, { params: Promise.resolve({ path: ["sessions"] }) });
+    expect(res.status).toBe(201);
+    const forwardedHeaders = fetchMock.mock.calls[0]?.[1]?.headers as Headers;
+    expect(forwardedHeaders.get("x-tutorgpt-proxy-secret")).toBe("service-secret-xyz-123");
+    expect(res.headers.get("x-tutorgpt-proxy-secret")).toBeNull();
+  });
+
+  it("rejects streamed upstream responses exceeding MAX_RESPONSE_PROXY_BYTES with 502", async () => {
+    const bigChunk = new Uint8Array(2.5 * 1024 * 1024).fill(65);
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(bigChunk);
+        controller.enqueue(bigChunk);
+        controller.close();
+      },
+    });
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response(stream, {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    ) as unknown as typeof fetch;
+
+    const req = new NextRequest("http://127.0.0.1:3000/api/v1/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ query: "large response test" }),
+    });
+    const res = await proxyPost(req, { params: Promise.resolve({ path: ["chat"] }) });
+    expect(res.status).toBe(502);
+    const body = await res.json();
+    expect(body.error_code).toBe("UPSTREAM_RESPONSE_TOO_LARGE");
+  });
 });

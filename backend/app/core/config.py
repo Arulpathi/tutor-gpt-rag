@@ -121,7 +121,7 @@ class Settings(BaseSettings):
     groq_base_url: str = Field(default="https://api.groq.com/openai/v1", min_length=1)
     groq_model: str = Field(default="openai/gpt-oss-20b", min_length=1)
     groq_temperature: float = Field(default=0.1, ge=0.0, le=1.0)
-    groq_max_output_tokens: int = Field(default=700, ge=64, le=4096)
+    groq_max_output_tokens: int = Field(default=1200, ge=64, le=4096)
     groq_timeout_seconds: float = Field(default=15.0, gt=0.5, le=120.0)
     groq_max_retries: int = Field(default=1, ge=0, le=3)
     llm_max_concurrent_requests: int = Field(default=4, ge=1, le=32)
@@ -138,6 +138,17 @@ class Settings(BaseSettings):
     max_chat_message_chars: int = Field(default=2000, ge=50, le=10000)
 
     demo_mode: bool = False
+    proxy_shared_secret: SecretStr | None = None
+    require_proxy_shared_secret: bool = False
+    public_demo_only_mode: bool = False
+    public_demo_allowed_sha256s: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: [
+            "58c0a3ffd83bda82da76431d639d26bd983f508e5be4a0deb459ae88df4a9175",
+            "4f9b24807a1db7ab12e4ea48dd5e5f4445e0a81d51009c8a47882a2f5c44d3fb",
+            "e1b6ab1e1f36af3e78cf49017111f8367df89db31e0fb17b42ad77266eb668d2",
+            "3f37acdaef11cbfa1ff1c9f802342768b1915d5e0818bb6f74ba0218cb7630a6",
+        ]
+    )
 
     @property
     def effective_session_secret(self) -> str:
@@ -146,9 +157,9 @@ class Settings(BaseSettings):
             return self.session_secret.get_secret_value()
         return _PROCESS_DEV_SECRET
 
-    @field_validator("allowed_origins", mode="before")
+    @field_validator("allowed_origins", "public_demo_allowed_sha256s", mode="before")
     @classmethod
-    def _parse_allowed_origins(cls, value: object) -> list[str]:
+    def _parse_string_list(cls, value: object) -> list[str]:
         if isinstance(value, list):
             return [str(item).strip() for item in value if str(item).strip()]
         if isinstance(value, str):
@@ -158,10 +169,10 @@ class Settings(BaseSettings):
             if raw.startswith("["):
                 parsed = json.loads(raw)
                 if not isinstance(parsed, list):
-                    raise ValueError("ALLOWED_ORIGINS JSON value must be a list")
+                    raise ValueError("JSON list setting must decode to a list")
                 return [str(item).strip() for item in parsed if str(item).strip()]
-            return [origin.strip() for origin in raw.split(",") if origin.strip()]
-        raise ValueError("ALLOWED_ORIGINS must be a list or comma-separated string")
+            return [item.strip() for item in raw.split(",") if item.strip()]
+        raise ValueError("Setting must be a list or comma-separated string")
 
     @field_validator("database_url", mode="after")
     @classmethod
@@ -182,10 +193,47 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "SESSION_SECRET must be at least 32 characters and non-default in production"
                 )
-            if "*" in self.allowed_origins:
-                raise ValueError("Wildcard '*' in ALLOWED_ORIGINS is disallowed in production")
+            if not self.allowed_origins or "*" in self.allowed_origins:
+                raise ValueError(
+                    "ALLOWED_ORIGINS must list explicit origins without '*' in production"
+                )
             if not self.session_cookie_secure:
                 raise ValueError("SESSION_COOKIE_SECURE must be true in production")
+            if self.database_url.startswith("sqlite://"):
+                raise ValueError(
+                    "SQLite database_url is disallowed in production; configure PostgreSQL"
+                )
+            if self.qdrant_mode != "remote" or not (
+                self.qdrant_api_key and self.qdrant_api_key.get_secret_value().strip()
+            ):
+                raise ValueError(
+                    "QDRANT_MODE=remote and non-empty QDRANT_API_KEY are required in production"
+                )
+            if not self.readiness_check_db or not self.readiness_check_qdrant:
+                raise ValueError(
+                    "READINESS_CHECK_DB and READINESS_CHECK_QDRANT must be true in production"
+                )
+            prod_proxy_secret = (
+                self.proxy_shared_secret.get_secret_value().strip()
+                if self.proxy_shared_secret is not None
+                else ""
+            )
+            if len(prod_proxy_secret) < 24 or prod_proxy_secret.lower() in _WEAK_SECRETS:
+                raise ValueError(
+                    "PROXY_SHARED_SECRET must be >= 24 non-default chars in production"
+                )
+        if self.require_proxy_shared_secret or self.proxy_shared_secret is not None:
+            proxy_secret = (
+                self.proxy_shared_secret.get_secret_value().strip()
+                if self.proxy_shared_secret is not None
+                else ""
+            )
+            if self.require_proxy_shared_secret and (
+                len(proxy_secret) < 24 or proxy_secret.lower() in _WEAK_SECRETS
+            ):
+                raise ValueError(
+                    "PROXY_SHARED_SECRET must be >= 24 non-default chars when required"
+                )
         return self
 
 

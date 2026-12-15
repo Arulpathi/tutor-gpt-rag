@@ -49,6 +49,7 @@ def _build_session_response(
         max_documents=settings.max_documents_per_session,
         max_storage_bytes=settings.max_session_storage_bytes,
         max_upload_bytes=settings.max_upload_bytes,
+        public_demo_only=settings.public_demo_only_mode,
     )
 
 

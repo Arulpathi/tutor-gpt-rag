@@ -77,4 +77,33 @@ describe("DocumentLibrary lifecycle and deletion confirmation", () => {
     await waitFor(() => expect(onDelete).toHaveBeenCalledWith("doc-1"));
     await waitFor(() => expect(screen.queryByText(/Delete document\?/i)).not.toBeInTheDocument());
   });
+
+  it("shows explicit synthetic-demo-only restriction when session.public_demo_only is true", () => {
+    render(
+      <DocumentLibrary
+        documents={[]}
+        session={{
+          session_id: "sess-demo",
+          expires_at: "2026-12-16T10:00:00Z",
+          csrf_token: "csrf",
+          document_count: 0,
+          storage_used_bytes: 0,
+          max_documents: 5,
+          max_storage_bytes: 26214400,
+          max_upload_bytes: 4194304,
+          public_demo_only: true,
+        }}
+        selectedDocIds={[]}
+        onToggleSelectDoc={vi.fn()}
+        onUploadFile={vi.fn()}
+        onIndexDocument={vi.fn()}
+        onDeleteDocument={vi.fn()}
+        indexingDocIds={[]}
+      />,
+    );
+
+    expect(screen.getByText(/Public Demo Mode:/i)).toBeInTheDocument();
+    expect(screen.getByText(/PUBLIC_DEMO_ONLY_MODE=true/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Drop PDF here/i)).toBeNull();
+  });
 });

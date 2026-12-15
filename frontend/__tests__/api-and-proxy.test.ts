@@ -3,8 +3,10 @@ import { ApiClientError, getInMemoryCsrfToken, mapFriendlyErrorMessage, setInMem
 import {
   isAllowedApiPath,
   isLocalInsecureCookieAllowed,
+  MAX_RESPONSE_PROXY_BYTES,
   normalizeSetCookieForProxy,
   resolveRequestBodyLimit,
+  resolveUpstreamTimeoutMs,
 } from "@/lib/proxy";
 import { sanitizeMarkdownUrl } from "@/components/features/safe-markdown";
 
@@ -90,10 +92,18 @@ describe("Proxy allowlist and API error mapping", () => {
     }
   });
 
-  it("assigns strict body caps per endpoint and method", () => {
+  it("assigns strict body caps and cold-start-safe timeouts per endpoint and method", () => {
     expect(resolveRequestBodyLimit("GET", ["documents"])).toBe(0);
     expect(resolveRequestBodyLimit("POST", ["chat"])).toBe(65_536);
     expect(resolveRequestBodyLimit("POST", ["sessions"])).toBe(4_096);
     expect(resolveRequestBodyLimit("POST", ["documents"])).toBeGreaterThan(10 * 1024 * 1024);
+    expect(MAX_RESPONSE_PROXY_BYTES).toBe(4 * 1024 * 1024);
+
+    expect(
+      resolveUpstreamTimeoutMs("POST", ["documents", "11111111-1111-4111-8111-111111111111", "index"]),
+    ).toBe(75_000);
+    expect(resolveUpstreamTimeoutMs("POST", ["documents"])).toBe(55_000);
+    expect(resolveUpstreamTimeoutMs("POST", ["chat"])).toBe(55_000);
+    expect(resolveUpstreamTimeoutMs("POST", ["sessions"])).toBe(25_000);
   });
 });

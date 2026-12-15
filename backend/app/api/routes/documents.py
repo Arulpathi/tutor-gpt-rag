@@ -18,6 +18,7 @@ from backend.app.core.config import Settings
 from backend.app.core.errors import (
     AppError,
     ConflictError,
+    ForbiddenError,
     GatewayTimeoutError,
     NotFoundError,
     PayloadTooLargeError,
@@ -632,6 +633,14 @@ async def upload_document(
             temp_dir=upload_dir,
             max_bytes=settings.max_upload_bytes,
         )
+
+        if settings.public_demo_only_mode and content_sha256 not in set(
+            settings.public_demo_allowed_sha256s
+        ):
+            raise ForbiddenError(
+                "Public demo mode permits only curated synthetic sample documents.",
+                error_code="PUBLIC_SYNTHETIC_DEMO_ONLY",
+            )
 
         doc_id = await anyio.to_thread.run_sync(
             partial(

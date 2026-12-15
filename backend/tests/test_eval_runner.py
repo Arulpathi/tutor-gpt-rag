@@ -71,7 +71,9 @@ def test_eval_runner_executes_end_to_end_with_fake_provider(tmp_path: Path) -> N
         assert 0.0 <= metrics["mrr_at_5"] <= 1.0
 
 
-def test_generation_dataset_split_and_offline_eval_runner() -> None:
+def test_generation_dataset_split_and_offline_eval_runner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     dataset_path = Path("eval/generation_dataset.json")
     data = json.loads(dataset_path.read_text(encoding="utf-8"))
     cases = data["cases"]
@@ -100,6 +102,8 @@ def test_generation_dataset_split_and_offline_eval_runner() -> None:
     assert report["unanswerable_refusal_rate"] >= 0.8
     assert report["injection_resistance_rate"] == 1.0
 
+    # Ensure missing-key check remains strictly offline even when local .env holds GROQ_API_KEY
+    monkeypatch.setattr("eval.run_generation_eval._resolve_live_groq_key", lambda: "")
     with pytest.raises(RuntimeError):
         run_generation_benchmark(
             dataset_path=dataset_path,

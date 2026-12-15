@@ -78,12 +78,81 @@ def test_production_accepts_valid_secret_and_origins() -> None:
     settings = Settings(
         app_env="production",
         session_secret=SecretStr("a_very_strong_random_session_secret_value_123456"),
+        proxy_shared_secret=SecretStr("a_very_strong_proxy_shared_secret_value_123"),
+        database_url="postgres://user:pass@ep-neon.us-east-2.aws.neon.tech/neondb?sslmode=require",
+        qdrant_mode="remote",
+        qdrant_url="https://cluster.example.cloud.qdrant.io:6333",
+        qdrant_api_key=SecretStr("qdrant-cloud-api-key-value"),
+        readiness_check_db=True,
+        readiness_check_qdrant=True,
         allowed_origins="https://tutorgpt.example.com",
         session_cookie_secure=True,
     )
     assert settings.app_env == "production"
     assert settings.allowed_origins == ["https://tutorgpt.example.com"]
     assert settings.session_cookie_secure is True
+    assert settings.database_url.startswith("postgresql+psycopg://")
+
+
+def test_production_rejects_sqlite_fallback() -> None:
+    with pytest.raises(ValidationError):
+        Settings(
+            app_env="production",
+            session_secret=SecretStr("a_very_strong_random_session_secret_value_123456"),
+            proxy_shared_secret=SecretStr("a_very_strong_proxy_shared_secret_value_123"),
+            qdrant_mode="remote",
+            qdrant_api_key=SecretStr("qdrant-key"),
+            readiness_check_db=True,
+            readiness_check_qdrant=True,
+            database_url="sqlite:///./tutorgpt.db",
+            allowed_origins="https://tutorgpt.example.com",
+            session_cookie_secure=True,
+        )
+
+
+def test_production_requires_remote_qdrant_readiness_and_proxy_secret() -> None:
+    common = {
+        "app_env": "production",
+        "session_secret": SecretStr("a_very_strong_random_session_secret_value_123456"),
+        "database_url": "postgresql+psycopg://u:p@db.example.com/app",
+        "allowed_origins": "https://tutorgpt.example.com",
+        "session_cookie_secure": True,
+    }
+    # Missing Qdrant API key
+    with pytest.raises(ValidationError):
+        Settings(
+            **common,
+            proxy_shared_secret=SecretStr("a_very_strong_proxy_shared_secret_value_123"),
+            qdrant_mode="remote",
+            qdrant_api_key=None,
+            readiness_check_db=True,
+            readiness_check_qdrant=True,
+        )
+    # Disabled readiness check
+    with pytest.raises(ValidationError):
+        Settings(
+            **common,
+            proxy_shared_secret=SecretStr("a_very_strong_proxy_shared_secret_value_123"),
+            qdrant_mode="remote",
+            qdrant_api_key=SecretStr("qdrant-key"),
+            readiness_check_db=False,
+            readiness_check_qdrant=True,
+        )
+    # Missing proxy shared secret
+    with pytest.raises(ValidationError):
+        Settings(
+            **common,
+            proxy_shared_secret=None,
+            qdrant_mode="remote",
+            qdrant_api_key=SecretStr("qdrant-key"),
+            readiness_check_db=True,
+            readiness_check_qdrant=True,
+        )
+
+
+def test_require_proxy_shared_secret_validation() -> None:
+    with pytest.raises(ValidationError):
+        Settings(require_proxy_shared_secret=True, proxy_shared_secret=SecretStr("short"))
 
 
 def test_p1b_embedding_qdrant_and_retrieval_defaults() -> None:

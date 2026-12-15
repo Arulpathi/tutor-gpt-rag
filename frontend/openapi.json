@@ -1992,6 +1992,11 @@
           "max_upload_bytes": {
             "type": "integer",
             "title": "Max Upload Bytes"
+          },
+          "public_demo_only": {
+            "type": "boolean",
+            "title": "Public Demo Only",
+            "default": false
           }
         },
         "type": "object",
