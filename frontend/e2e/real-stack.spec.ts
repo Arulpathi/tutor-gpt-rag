@@ -146,17 +146,17 @@ test.describe("Real Full-Stack E2E (Next.js + FastAPI + PostgreSQL + Qdrant)", (
     await expect(page.getByText("manual_e2e_note.pdf")).toBeVisible({ timeout: 25_000 });
 
     // 9. On Desktop with EvidenceDrawer still open, delete cited document -> open drawer + history immediately reflect deleted source
-    await page.getByRole("button", { name: "Delete cs204_lecture_notes.pdf" }).click();
-    await page.getByRole("button", { name: "Delete Document" }).click();
+    await page.getByRole("button", { name: "Delete cs204_lecture_notes.pdf", exact: true }).click();
+    await page.getByRole("button", { name: "Delete Document", exact: true }).click();
     await expect(page.getByText("Redacted (Source Deleted)").first()).toBeVisible({ timeout: 15_000 });
     await expect(
       page.getByText(/This source document was deleted from the session/i),
     ).toBeVisible();
 
     // Create & delete a conversation via sidebar dialog
-    await page.getByRole("button", { name: "New Chat" }).click();
+    await page.getByRole("button", { name: "New Chat", exact: true }).click();
     await page.getByRole("button", { name: /Delete conversation New Conversation/i }).first().click();
-    await page.getByRole("button", { name: "Delete Conversation" }).click();
+    await page.getByRole("button", { name: "Delete Conversation", exact: true }).click();
 
     // 10. Verify tablet (768px) & mobile (390px) viewports have zero horizontal overflow + Escape drawer close
     await page.getByRole("button", { name: "Close evidence drawer" }).click();
