@@ -1,7 +1,8 @@
 # Project Progress — TutorGPT (`tutor-gpt-rag`)
 
-**Current Phase:** P0 Merged — Starting **P1A: Secure Document Ingestion**  
-**Merged PR #1 (`main`):** [`9f601d6`](https://github.com/Arulpathi/tutor-gpt-rag/commit/9f601d6f96b191edcdcc7dfc377ac76ee68973ec) ([CI Run `49356403916`](https://github.com/Arulpathi/tutor-gpt-rag/actions/runs/49356403916))  
+**Current Phase:** P1A Complete (PR Open / Pending Review) — Secure Sessions, Metadata Persistence & Digital PDF Ingestion  
+**Merged P0 PR (`main`):** [`9f601d6`](https://github.com/Arulpathi/tutor-gpt-rag/commit/9f601d6f96b191edcdcc7dfc377ac76ee68973ec) ([CI Run `49356403916`](https://github.com/Arulpathi/tutor-gpt-rag/actions/runs/49356403916))  
+**Active P1A Branch:** `feature/p1a-document-ingestion`  
 **Original Repo Status:** `Arulpathi/TutorGPT` verified `PRIVATE` (`forkCount: 0`, `stargazerCount: 0`)
 
 ---
@@ -10,21 +11,25 @@
 
 ### P0 — Clean Foundation & Backend Skeleton (Merged)
 
-- [x] **Privacy Remediation:** Verified `Arulpathi/TutorGPT` visibility changed to `PRIVATE`; zero legacy history, datasets, or sensitive audit identifiers copied into `tutor-gpt-rag`.
-- [x] **Clean Private Repository:** Initialized `Arulpathi/tutor-gpt-rag` (`PRIVATE`) with GitHub noreply commit metadata.
-- [x] **Dependency & Licensing Review:** Verified PyPI metadata licenses (`pypdf` BSD-3-Clause + `pdfplumber` MIT selected over `PyMuPDF` AGPL-3.0); deferred final repository `LICENSE` selection pending final review.
-- [x] **Backend Skeleton (`backend/app/`):**
-  - Modular package boundaries: `core/`, `api/routes/`, `schemas/`, `ingestion/`, `storage/`, `rag/`, `providers/`.
-  - `Settings` validation (`config.py`) with `postgres://` / `postgresql://` -> `postgresql+psycopg://` normalization, defense-in-depth redacting JSON logging (`logging.py`), and sanitized error envelopes with server-side `request.state.request_id` (`errors.py`, `main.py`).
-  - Non-blocking `GET /health` and `GET /ready` with bounded timeouts and lifespan-managed SQLAlchemy `Engine`.
-- [x] **DevOps, Tests & CI:** `Dockerfile` (`python:3.12-slim` non-root, `--no-access-log`), localhost-bound `docker-compose.yml` (PostgreSQL host `5433` -> `5432`, Qdrant `6333`), `23` passing tests, Ruff, `pip-audit`, and Compose readiness verified.
+- [x] `Arulpathi/TutorGPT` set to `PRIVATE`; clean private repository `Arulpathi/tutor-gpt-rag` initialized with GitHub noreply metadata.
+- [x] Non-blocking `GET /health` & `GET /ready`, settings validation, PostgreSQL URL normalization, redacting JSON logging, server-side `request.state.request_id`, localhost-bound Compose ports (`5433`/`6333`), Docker & CI.
+
+### P1A — Secure Session Management, PostgreSQL Schema & Digital PDF Ingestion (Pending Review)
+
+- [x] **Anonymous Sessions & Auth:** `POST /api/v1/sessions`, `GET /api/v1/sessions/current`, `DELETE /api/v1/sessions/current` using server-issued `secrets.token_urlsafe` credentials stored as HMAC-SHA256 hashes, `HttpOnly` + `SameSite=Lax` cookies, `Origin`/`Sec-Fetch-Site`/`X-CSRF-Token` checks, session expiry/purge, and sliding-window rate limiting.
+- [x] **PostgreSQL & Alembic Persistence:** `sessions`, `documents`, `document_chunks` ORM models and initial Alembic migration (`0001_p1a_initial_schema`) with UUID PKs, `ON DELETE CASCADE`, session-scoped `content_sha256` uniqueness, explicit P1A status constraints (`uploaded -> parsing -> parsed | failed`), and zero duplicated `session_id` on `document_chunks`.
+- [x] **Secure PDF Upload & Isolated Parsing:** `POST/GET/DELETE /api/v1/documents`, `GET /api/v1/documents/{document_id}/chunks`, early ASGI `UploadRequestSizeLimitMiddleware` (`413` before multipart buffering), streaming temp writes with guaranteed cleanup, `pypdf` inside a killable child subprocess (`pdf_worker.py`, `30s` timeout, `100`-page cap, `500,000`-char cap, POSIX `512 MB` `RLIMIT_AS`), encrypted/malformed/empty rejection, and scanned/image-only detection (`OCR_REQUIRED`).
+- [x] **Page-Aware Token Chunking:** Deterministic chunking (`384` tokens target, `64` overlap, no cross-page splitting, `600`-chunk cap, exact source offsets) using offline `BAAI/bge-small-en-v1.5` WordPiece `tokenizer.json` (`711 KB`, zero embedding model weights downloaded).
+- [x] **Synthetic Corpus & Documentation:** Reproducible corpus generator (`scripts/generate_synthetic_corpus.py`), synthetic PDFs in `data/samples/`, `docs/API.md`, updated `README.md`, `docs/ARCHITECTURE.md`, and `docs/SECURITY.md`.
+- [x] **Local Python 3.12, PostgreSQL & Compose Verification:**
+  - `ruff check .` & `ruff format --check .` passed (`50` files formatted).
+  - Unit/SQLite `pytest -v` passed (`60 passed, 3 skipped` when `TEST_POSTGRES_URL` unset).
+  - Real PostgreSQL 16 integration `pytest -v backend/tests/test_postgres_integration.py` passed (`3 passed`: Alembic `upgrade head`, DB unique/check constraints, session/expired-session cascades, and concurrent `FOR UPDATE` quota + duplicate upload atomicity).
+  - `pip-audit -r requirements-dev.txt` passed (`No known vulnerabilities found`).
+  - Full Docker Compose smoke check (`postgres:16-alpine` + `qdrant:v1.13.4` + `backend`) passed (`alembic upgrade head`, `GET /health` `200`, `GET /ready` `200`).
 
 ---
 
-## Next Milestone: P1A — Secure Document Ingestion (`feature/p1a-document-ingestion`)
+## Next Gate (Awaiting P1A Review)
 
-- [ ] Anonymous session credentials (server-issued token hashes, expiry, ownership checks, rate limits).
-- [ ] PostgreSQL + SQLAlchemy + Alembic migrations (`sessions`, `documents`, `document_chunks`).
-- [ ] Secure digital PDF upload (`pypdf`), streaming/bounded reads, isolated cancellable parser subprocess with timeout, and scanned/OCR-required detection.
-- [ ] Deterministic token-aware page chunking (384 tokens, 64 overlap, BGE tokenizer compatible, no cross-page splitting).
-- [ ] Synthetic PDF test corpus + deterministic & real PostgreSQL integration tests + `docs/API.md`.
+- **Review P1A PR (`feature/p1a-document-ingestion` -> `main`):** Do not merge or begin **P1B** (FastEmbed vectors, Qdrant indexing, hybrid retrieval, Groq generation) until ChatGPT reviews P1A.

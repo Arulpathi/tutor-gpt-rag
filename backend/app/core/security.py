@@ -1,0 +1,224 @@
+"""Server-issued anonymous session credentials, CSRF/Origin checks, and cleanup."""
+
+import hashlib
+import hmac
+import secrets
+from datetime import UTC, datetime, timedelta
+
+from fastapi import Depends, Request, Response
+from sqlalchemy import delete, select, update
+from sqlalchemy.orm import Session
+
+from backend.app.core.config import Settings
+from backend.app.core.errors import ForbiddenError, UnauthorizedError
+from backend.app.storage.database import get_db
+from backend.app.storage.models import DocumentRecord, SessionRecord, utc_now
+
+_STATE_CHANGING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def ensure_utc(dt: datetime) -> datetime:
+    """Normalize naive SQLite or aware PostgreSQL datetimes to UTC."""
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
+
+
+def hash_session_token(raw_token: str, secret: str) -> str:
+    """Derive a non-reversible HMAC-SHA256 digest for storing session tokens."""
+    return hmac.new(secret.encode("utf-8"), raw_token.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def generate_session_credentials() -> tuple[str, str]:
+    """Generate cryptographically random session and CSRF tokens."""
+    return secrets.token_urlsafe(32), secrets.token_urlsafe(24)
+
+
+def get_client_identifier(request: Request) -> str:
+    """Extract client host identifier safely for rate-limit bucketing."""
+    if request.client and request.client.host:
+        return request.client.host
+    return "unknown"
+
+
+def set_session_cookies(
+    response: Response,
+    *,
+    raw_token: str,
+    csrf_token: str,
+    settings: Settings,
+) -> None:
+    """Attach HttpOnly session cookie and readable CSRF double-submit cookie."""
+    response.set_cookie(
+        key=settings.session_cookie_name,
+        value=raw_token,
+        max_age=settings.session_ttl_seconds,
+        httponly=True,
+        secure=settings.session_cookie_secure,
+        samesite=settings.session_cookie_samesite,
+        path="/",
+    )
+    response.set_cookie(
+        key=settings.session_csrf_cookie_name,
+        value=csrf_token,
+        max_age=settings.session_ttl_seconds,
+        httponly=False,
+        secure=settings.session_cookie_secure,
+        samesite=settings.session_cookie_samesite,
+        path="/",
+    )
+
+
+def clear_session_cookies(response: Response, settings: Settings) -> None:
+    """Expire session and CSRF cookies on logout or invalidation."""
+    response.delete_cookie(
+        key=settings.session_cookie_name,
+        httponly=True,
+        secure=settings.session_cookie_secure,
+        samesite=settings.session_cookie_samesite,
+        path="/",
+    )
+    response.delete_cookie(
+        key=settings.session_csrf_cookie_name,
+        httponly=False,
+        secure=settings.session_cookie_secure,
+        samesite=settings.session_cookie_samesite,
+        path="/",
+    )
+
+
+def purge_expired_sessions(db: Session, *, now: datetime | None = None) -> int:
+    """Delete expired sessions; ON DELETE CASCADE removes owned documents and chunks."""
+    cutoff = now or utc_now()
+    result = db.execute(delete(SessionRecord).where(SessionRecord.expires_at <= cutoff))
+    db.commit()
+    return int(result.rowcount or 0)
+
+
+def recover_stale_documents(
+    db: Session,
+    *,
+    stale_after_seconds: int,
+    now: datetime | None = None,
+) -> int:
+    """Transition interrupted uploaded/parsing documents past cutoff to failed state."""
+    current_time = now or utc_now()
+    cutoff = current_time - timedelta(seconds=stale_after_seconds)
+    result = db.execute(
+        update(DocumentRecord)
+        .where(
+            DocumentRecord.status.in_(("uploaded", "parsing")),
+            DocumentRecord.updated_at <= cutoff,
+        )
+        .values(
+            status="failed",
+            error_code="INTERRUPTED_PROCESSING",
+            error_message="Document processing was interrupted before completion.",
+            updated_at=current_time,
+        )
+    )
+    db.commit()
+    return int(result.rowcount or 0)
+
+
+def create_new_session(db: Session, settings: Settings) -> tuple[SessionRecord, str]:
+    """Create and persist a new anonymous session, returning (record, raw_token)."""
+    raw_token, csrf_token = generate_session_credentials()
+    now = utc_now()
+    expires_at = now + timedelta(seconds=settings.session_ttl_seconds)
+    record = SessionRecord(
+        token_hash=hash_session_token(raw_token, settings.effective_session_secret),
+        csrf_token=csrf_token,
+        created_at=now,
+        expires_at=expires_at,
+        last_seen_at=now,
+    )
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+    return record, raw_token
+
+
+def verify_request_origin(request: Request, settings: Settings) -> None:
+    """Reject cross-site Origin or Sec-Fetch-Site requests on sensitive mutations."""
+    sec_fetch_site = (request.headers.get("Sec-Fetch-Site") or "").strip().lower()
+    if sec_fetch_site == "cross-site":
+        raise ForbiddenError(
+            "Cross-site state-changing request rejected.",
+            error_code="CSRF_ORIGIN_DENIED",
+        )
+
+    origin = (request.headers.get("Origin") or "").strip()
+    if origin:
+        request_origin = f"{request.url.scheme}://{request.url.netloc}"
+        allowed = set(settings.allowed_origins) | {request_origin}
+        if "*" not in allowed and origin not in allowed:
+            raise ForbiddenError(
+                "Request origin is not permitted.",
+                error_code="CSRF_ORIGIN_DENIED",
+            )
+
+
+def _extract_bearer_token(request: Request) -> str | None:
+    auth_header = request.headers.get("Authorization")
+    if not auth_header:
+        return None
+    parts = auth_header.split(" ", 1)
+    if len(parts) == 2 and parts[0].lower() == "bearer" and parts[1].strip():
+        return parts[1].strip()
+    return None
+
+
+def _verify_origin_and_csrf(
+    request: Request,
+    session: SessionRecord,
+    settings: Settings,
+) -> None:
+    if request.method.upper() not in _STATE_CHANGING_METHODS:
+        return
+
+    verify_request_origin(request, settings)
+
+    csrf_header = (request.headers.get("X-CSRF-Token") or "").strip()
+    csrf_cookie = (request.cookies.get(settings.session_csrf_cookie_name) or "").strip()
+    if not csrf_header or not hmac.compare_digest(csrf_header, session.csrf_token):
+        raise ForbiddenError("Missing or invalid CSRF token.", error_code="CSRF_VALIDATION_FAILED")
+    if csrf_cookie and not hmac.compare_digest(csrf_cookie, session.csrf_token):
+        raise ForbiddenError("Mismatched CSRF cookie.", error_code="CSRF_VALIDATION_FAILED")
+
+
+def get_current_session(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> SessionRecord:
+    """Authenticate current request using server-issued bearer token or HttpOnly cookie."""
+    settings: Settings = request.app.state.settings
+    bearer_token = _extract_bearer_token(request)
+    cookie_token = request.cookies.get(settings.session_cookie_name)
+
+    using_cookie = False
+    raw_token = bearer_token
+    if raw_token is None and cookie_token:
+        raw_token = cookie_token
+        using_cookie = True
+
+    if not raw_token:
+        raise UnauthorizedError("Valid session credentials are required.")
+
+    token_digest = hash_session_token(raw_token, settings.effective_session_secret)
+    session = db.scalar(select(SessionRecord).where(SessionRecord.token_hash == token_digest))
+    if session is None:
+        raise UnauthorizedError("Invalid or expired session credentials.")
+
+    now = utc_now()
+    if ensure_utc(session.expires_at) <= now:
+        db.delete(session)
+        db.commit()
+        raise UnauthorizedError("Session has expired. Please create a new session.")
+
+    if using_cookie:
+        _verify_origin_and_csrf(request, session, settings)
+
+    session.last_seen_at = now
+    db.commit()
+    return session

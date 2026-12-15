@@ -8,7 +8,7 @@ WORKDIR /app
 
 RUN addgroup --system appgroup && adduser --system --ingroup appgroup appuser
 
-COPY requirements.txt pyproject.toml ./
+COPY requirements.txt pyproject.toml alembic.ini ./
 RUN python -m pip install --no-cache-dir --upgrade pip \
     && pip install --no-cache-dir -r requirements.txt
 
