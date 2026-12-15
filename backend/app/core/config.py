@@ -193,13 +193,34 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "SESSION_SECRET must be at least 32 characters and non-default in production"
                 )
-            if "*" in self.allowed_origins:
-                raise ValueError("Wildcard '*' in ALLOWED_ORIGINS is disallowed in production")
+            if not self.allowed_origins or "*" in self.allowed_origins:
+                raise ValueError(
+                    "ALLOWED_ORIGINS must list explicit origins without '*' in production"
+                )
             if not self.session_cookie_secure:
                 raise ValueError("SESSION_COOKIE_SECURE must be true in production")
             if self.database_url.startswith("sqlite://"):
                 raise ValueError(
                     "SQLite database_url is disallowed in production; configure PostgreSQL"
+                )
+            if self.qdrant_mode != "remote" or not (
+                self.qdrant_api_key and self.qdrant_api_key.get_secret_value().strip()
+            ):
+                raise ValueError(
+                    "QDRANT_MODE=remote and non-empty QDRANT_API_KEY are required in production"
+                )
+            if not self.readiness_check_db or not self.readiness_check_qdrant:
+                raise ValueError(
+                    "READINESS_CHECK_DB and READINESS_CHECK_QDRANT must be true in production"
+                )
+            prod_proxy_secret = (
+                self.proxy_shared_secret.get_secret_value().strip()
+                if self.proxy_shared_secret is not None
+                else ""
+            )
+            if len(prod_proxy_secret) < 24 or prod_proxy_secret.lower() in _WEAK_SECRETS:
+                raise ValueError(
+                    "PROXY_SHARED_SECRET must be >= 24 non-default chars in production"
                 )
         if self.require_proxy_shared_secret or self.proxy_shared_secret is not None:
             proxy_secret = (

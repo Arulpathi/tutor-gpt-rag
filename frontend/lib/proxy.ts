@@ -9,7 +9,9 @@ export const MAX_UPLOAD_PROXY_BYTES =
   10 * 1024 * 1024 + 262_144; // 10 MB PDF + 256 KB multipart overhead
 export const MAX_JSON_PROXY_BYTES = 64 * 1024; // 64 KB JSON body ceiling
 export const MAX_SESSION_PROXY_BYTES = 4 * 1024;
-export const MAX_RESPONSE_PROXY_BYTES = 16 * 1024 * 1024;
+// Vercel Hobby enforces a strict 4.5 MB request/response payload cap -> default 4 MB
+export const MAX_RESPONSE_PROXY_BYTES =
+  Number.parseInt(process.env.PROXY_MAX_RESPONSE_BYTES || "", 10) || 4 * 1024 * 1024;
 
 export function getBackendBaseUrl(): string {
   const configured = process.env.BACKEND_INTERNAL_URL?.trim() || "http://127.0.0.1:8000";
@@ -68,14 +70,16 @@ export function resolveRequestBodyLimit(method: string, segments: string[]): num
 
 export function resolveUpstreamTimeoutMs(method: string, segments: string[]): number {
   const upper = method.toUpperCase();
+  if (upper === "POST" && segments[0] === "documents" && segments[2] === "index") {
+    return 75_000; // Exceeds INDEXING_TIMEOUT_SECONDS=60 + ONNX warm load margin
+  }
   if (
     upper === "POST" &&
-    ((segments[0] === "documents" && (segments.length === 1 || segments[2] === "index")) ||
-      segments[0] === "chat")
+    ((segments[0] === "documents" && segments.length === 1) || segments[0] === "chat")
   ) {
-    return 30_000;
+    return 55_000; // Exceeds PARSER_TIMEOUT_SECONDS=30 and GROQ retry/repair chain
   }
-  return 10_000;
+  return 25_000; // Accommodates free-tier cold start / DB wake-up latency
 }
 
 export function createUpstreamSignal(
@@ -155,10 +159,51 @@ export function constantTimeEquals(a: string, b: string): boolean {
   return timingSafeEqual(bufA, bufB);
 }
 
+export async function readBoundedStream(
+  stream: ReadableStream<Uint8Array> | null,
+  maxBytes: number,
+  label = "Payload",
+): Promise<Uint8Array | undefined> {
+  if (!stream) {
+    return undefined;
+  }
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          throw new BodyTooLargeError(maxBytes, label);
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  if (total === 0) {
+    return undefined;
+  }
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return combined;
+}
+
 export class BodyTooLargeError extends Error {
   readonly limitBytes: number;
-  constructor(limitBytes: number) {
-    super(`Request body exceeds ${limitBytes} bytes.`);
+  constructor(limitBytes: number, label = "Request body") {
+    super(`${label} exceeds ${limitBytes} bytes.`);
     this.name = "BodyTooLargeError";
     this.limitBytes = limitBytes;
   }
@@ -187,39 +232,5 @@ export async function readBoundedRequestBody(
     }
   }
 
-  if (!request.body) {
-    return undefined;
-  }
-
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        total += value.byteLength;
-        if (total > maxBytes) {
-          await reader.cancel().catch(() => undefined);
-          throw new BodyTooLargeError(maxBytes);
-        }
-        chunks.push(value);
-      }
-    }
-  } finally {
-    reader.releaseLock();
-  }
-
-  if (total === 0) {
-    return undefined;
-  }
-  const combined = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    combined.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return combined;
+  return readBoundedStream(request.body, maxBytes, "Request body");
 }

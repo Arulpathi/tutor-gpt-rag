@@ -8,11 +8,13 @@ import {
   isLocalInsecureCookieAllowed,
   MAX_RESPONSE_PROXY_BYTES,
   readBoundedRequestBody,
+  readBoundedStream,
   resolveRequestBodyLimit,
   resolveUpstreamTimeoutMs,
 } from "@/lib/proxy";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 function jsonError(status: number, errorCode: string, message: string): NextResponse {
   return NextResponse.json(
@@ -90,9 +92,22 @@ async function proxyRequest(
       return jsonError(502, "UPSTREAM_RESPONSE_TOO_LARGE", "Upstream response exceeded size limit.");
     }
 
-    const payload = await upstream.arrayBuffer();
-    if (payload.byteLength > MAX_RESPONSE_PROXY_BYTES) {
-      return jsonError(502, "UPSTREAM_RESPONSE_TOO_LARGE", "Upstream response exceeded size limit.");
+    let payloadBytes: Uint8Array | undefined;
+    try {
+      payloadBytes = await readBoundedStream(
+        upstream.body,
+        MAX_RESPONSE_PROXY_BYTES,
+        "Upstream response",
+      );
+    } catch (err) {
+      if (err instanceof BodyTooLargeError) {
+        return jsonError(
+          502,
+          "UPSTREAM_RESPONSE_TOO_LARGE",
+          "Upstream response exceeded proxy size limit.",
+        );
+      }
+      throw err;
     }
 
     const resHeaders = new Headers();
@@ -110,7 +125,8 @@ async function proxyRequest(
       isLocalInsecureCookieAllowed(request.nextUrl.hostname),
     );
 
-    return new NextResponse(payload, {
+    const responseBody = payloadBytes ? Buffer.from(payloadBytes) : null;
+    return new NextResponse(responseBody, {
       status: upstream.status,
       headers: resHeaders,
     });

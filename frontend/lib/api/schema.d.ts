@@ -870,6 +870,11 @@ export interface components {
             max_storage_bytes: number;
             /** Max Upload Bytes */
             max_upload_bytes: number;
+            /**
+             * Public Demo Only
+             * @default false
+             */
+            public_demo_only?: boolean;
         };
         /** ValidationError */
         ValidationError: {

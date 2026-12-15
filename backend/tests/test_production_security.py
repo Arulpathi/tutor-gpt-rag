@@ -98,3 +98,27 @@ def test_public_demo_only_mode_blocks_arbitrary_uploads_but_allows_allowlisted_h
             files={"file": ("demo.pdf", sample_pdf, "application/pdf")},
         )
         assert accepted.status_code == 201
+
+
+def test_default_public_demo_allowed_sha256s_match_synthetic_corpus_files() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    data_dir = repo_root / "data" / "samples"
+    frontend_dir = repo_root / "frontend" / "samples"
+    expected_names = [
+        "cs204_benchmark_guide.pdf",
+        "cs204_lecture_notes.pdf",
+        "cs204_syllabus.pdf",
+        "untrusted_injection_sample.pdf",
+    ]
+
+    data_hashes = {
+        hashlib.sha256((data_dir / name).read_bytes()).hexdigest() for name in expected_names
+    }
+    frontend_hashes = {
+        hashlib.sha256((frontend_dir / name).read_bytes()).hexdigest() for name in expected_names
+    }
+    configured_hashes = set(Settings().public_demo_allowed_sha256s)
+
+    assert len(data_hashes) == 4
+    assert data_hashes == frontend_hashes
+    assert configured_hashes == data_hashes

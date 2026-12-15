@@ -46,9 +46,10 @@
 
 ## 3. Public Backend Protection & Production Invariants
 
-- **Do Not Rely on CORS Alone:** `REQUIRE_PROXY_SHARED_SECRET=true` paired with `PROXY_SHARED_SECRET` (FastAPI) and matching `BACKEND_PROXY_SECRET` (Next.js server env) blocks direct bypass callers against `/api/v1/*` with `403 FORBIDDEN_DIRECT_ACCESS` via constant-time `secrets.compare_digest`, while keeping `/health` and `/ready` reachable for platform probes.
-- **No Unverified Proxy Header Trust:** `frontend/lib/proxy.ts` never strips `Secure` in production and never trusts `X-Forwarded-Proto`. `ALLOWED_ORIGINS` rejects `*`, `DATABASE_URL` rejects `sqlite://`, and `SESSION_SECRET` enforces `>= 32` chars in `APP_ENV=production`.
-- **Optional Public Demo-Only Safeguard:** Setting `PUBLIC_DEMO_ONLY_MODE=true` restricts `POST /api/v1/documents` exclusively to SHA-256 hashes matching the `4` curated synthetic sample PDFs (`PUBLIC_SYNTHETIC_DEMO_ONLY`), eliminating untrusted public PDF ingestion risk while letting recruiters test `/api/demo`, hybrid search, and grounded citations interactively.
+- **Strict `APP_ENV=production` Guardrails (`backend/app/core/config.py`):** Production refuses to boot unless `SESSION_SECRET` (`>= 32` chars), `PROXY_SHARED_SECRET` (`>= 24` chars), `SESSION_COOKIE_SECURE=true`, explicit `ALLOWED_ORIGINS` (no `*` or empty list), PostgreSQL `DATABASE_URL` (SQLite disallowed), remote authenticated `QDRANT_MODE=remote` + `QDRANT_API_KEY`, and active `READINESS_CHECK_DB=true` + `READINESS_CHECK_QDRANT=true` are all set.
+- **Authenticated `/ready` & BFF-to-Backend Secret (`health.py`, `main.py`):** When `QDRANT_API_KEY` is configured, `/ready` probes `GET /collections` with the `api-key` header (verifying both connectivity and key authentication) and returns `503` in `production` if any check is `"skipped"` or `"unavailable"`. `/api/v1/*` rejects direct unproxied callers lacking matching `X-TutorGPT-Proxy-Secret` (`403 FORBIDDEN_DIRECT_ACCESS`).
+- **Proxy Timeouts & Vercel `4.5 MB` Caps (`frontend/lib/proxy.ts`):** `maxDuration = 60` on proxy handlers, aligned upstream timeouts (`75s` indexing, `55s` upload/chat, `25s` session/GET/DELETE, `20s` health) covering cold wakes, and streaming bounded request (`4 KB`/`64 KB`/`4.25 MB`) + response (`4 MB`) readers preventing unbounded `arrayBuffer()` buffering.
+- **Public Demo-Only Initial Default (`PUBLIC_DEMO_ONLY_MODE=true`):** `.env.production.example` enables `PUBLIC_DEMO_ONLY_MODE=true` by default so initial public deployments restrict uploads to the `4` curated SHA-256 synthetic PDFs (`frontend/samples/*.pdf`, bundled into `/api/demo` via `outputFileTracingIncludes` + `prebuild`). `SessionResponse.public_demo_only` informs `DocumentLibrary` to display a clear notice and disable arbitrary user file uploads cleanly.
 
 ---
 
@@ -72,10 +73,11 @@
      python -m scripts.verify_groq_capability --execute
      ```
 4. **Deploy FastAPI Container (Hugging Face Docker Space or Approved `>=1 GB` Host):**
-   - Copy values from [`.env.production.example`](../.env.production.example) into private Space Secrets / env settings (`APP_ENV=production`, `PORT=7860`, strong `SESSION_SECRET`, `PROXY_SHARED_SECRET`, `DATABASE_URL`, `QDRANT_URL`, `QDRANT_API_KEY`, `GROQ_API_KEY`, `MAX_UPLOAD_BYTES=4194304`, `ALLOWED_ORIGINS=["https://<vercel-app>.vercel.app"]`).
-   - Keep Space hardware on `cpu-basic` (`2 vCPU / 16 GB RAM / $0/hr`), single Uvicorn worker (`--workers 1` default in `Dockerfile`).
-   - Verify `https://<backend-host>/health` and `https://<backend-host>/ready` return `200 OK` (and `POST /api/v1/sessions` without `X-TutorGPT-Proxy-Secret` returns `403 FORBIDDEN_DIRECT_ACCESS`).
+   - Use [`deploy/huggingface/README.md`](../deploy/huggingface/README.md) (`sdk: docker`, `app_port: 7860`, `python_version: "3.12"`) as your Space `README.md` YAML metadata inside a private HF Space repo (never publish source without explicit approval). `Dockerfile` uses non-root UID `1000`, `775`-writable `/app/.cache/{hf,fastembed}`, configurable `PORT`, and `--workers 1`.
+   - Copy values from [`.env.production.example`](../.env.production.example) into Space Secrets (`APP_ENV=production`, `PORT=7860`, strong `SESSION_SECRET`, `PROXY_SHARED_SECRET`, `PUBLIC_DEMO_ONLY_MODE=true`, `DATABASE_URL`, `QDRANT_URL`, `QDRANT_API_KEY`, `GROQ_API_KEY`, `MAX_UPLOAD_BYTES=4194304`, `ALLOWED_ORIGINS=["https://<vercel-app>.vercel.app"]`).
+   - Keep Space hardware on `cpu-basic` (`2 vCPU / 16 GB RAM / $0/hr`).
+   - Verify `https://<backend-host>/health` and `https://<backend-host>/ready` return `200 OK` (`database: "ok"`, `qdrant: "ok"`), and direct `POST /api/v1/sessions` without `X-TutorGPT-Proxy-Secret` returns `403 FORBIDDEN_DIRECT_ACCESS`.
 5. **Deploy Next.js Frontend (Vercel Hobby):**
-   - Set Root Directory to `frontend/`.
-   - Configure Server Environment Variables from [`frontend/.env.production.example`](../frontend/.env.production.example): `BACKEND_INTERNAL_URL`, `BACKEND_PROXY_SECRET`, `PROXY_MAX_UPLOAD_BYTES=4456448`, `ALLOW_INSECURE_LOCAL_COOKIES=false`. Keep zero credentials in `NEXT_PUBLIC_*`.
-   - Deploy and run smoke test: load landing page -> Launch Synthetic Demo -> test Retrieval-Only Excerpts -> accept Consent Modal -> ask question + verify `[E#]` Evidence Drawer -> check cookie attributes (`HttpOnly`, `SameSite=Lax`, `Secure`) -> confirm Reset Session & Clear Data.
+   - Set Root Directory to `frontend/` (uses [`frontend/vercel.json`](../frontend/vercel.json), `prebuild` syncing `frontend/samples/*.pdf`, and `outputFileTracingIncludes` bundling all `4` PDFs into `/api/demo`).
+   - Configure Server Environment Variables from [`frontend/.env.production.example`](../frontend/.env.production.example): `BACKEND_INTERNAL_URL`, `BACKEND_PROXY_SECRET`, `PROXY_MAX_UPLOAD_BYTES=4456448`, `PROXY_MAX_RESPONSE_BYTES=4194304`, `ALLOW_INSECURE_LOCAL_COOKIES=false`. Keep zero credentials in `NEXT_PUBLIC_*`.
+   - Note: Vercel Hobby Git-connected builds or CLI builds work cleanly because `frontend/samples/*.pdf` are tracked directly inside `frontend/`. Run smoke test: load landing -> Launch Synthetic Demo -> test Retrieval-Only Excerpts -> accept Consent Modal -> ask question + inspect `[E#]` Evidence Drawer -> confirm `HttpOnly`, `SameSite=Lax`, `Secure` cookies -> confirm Reset Session.

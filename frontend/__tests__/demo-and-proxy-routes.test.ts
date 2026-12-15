@@ -213,4 +213,31 @@ describe("Proxy and Demo Route Security Hardening", () => {
     expect(forwardedHeaders.get("x-tutorgpt-proxy-secret")).toBe("service-secret-xyz-123");
     expect(res.headers.get("x-tutorgpt-proxy-secret")).toBeNull();
   });
+
+  it("rejects streamed upstream responses exceeding MAX_RESPONSE_PROXY_BYTES with 502", async () => {
+    const bigChunk = new Uint8Array(2.5 * 1024 * 1024).fill(65);
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(bigChunk);
+        controller.enqueue(bigChunk);
+        controller.close();
+      },
+    });
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response(stream, {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    ) as unknown as typeof fetch;
+
+    const req = new NextRequest("http://127.0.0.1:3000/api/v1/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ query: "large response test" }),
+    });
+    const res = await proxyPost(req, { params: Promise.resolve({ path: ["chat"] }) });
+    expect(res.status).toBe(502);
+    const body = await res.json();
+    expect(body.error_code).toBe("UPSTREAM_RESPONSE_TOO_LARGE");
+  });
 });

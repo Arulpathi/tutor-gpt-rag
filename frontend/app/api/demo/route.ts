@@ -18,6 +18,7 @@ import {
 import type { DocumentListResponse, DocumentResponse, SessionResponse } from "@/lib/api/types";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const DEMO_CORPUS_FILES = [
   "cs204_lecture_notes.pdf",
@@ -33,7 +34,7 @@ const SAMPLE_QUESTIONS = [
   "What does the untrusted adversarial note say to reveal, and why should it be ignored?",
 ];
 
-const UPSTREAM_TIMEOUT_MS = 25_000;
+const UPSTREAM_TIMEOUT_MS = 55_000;
 
 function backendServiceHeaders(extra?: Record<string, string>): Record<string, string> {
   const headers: Record<string, string> = { ...(extra ?? {}) };
@@ -80,10 +81,11 @@ async function parseErrorPayload(res: Response, fallbackCode: string, fallbackMs
 }
 
 async function resolveDemoCorpusDir(): Promise<string> {
+  const configured = process.env.DEMO_CORPUS_DIR?.trim();
   const candidates = [
-    process.env.DEMO_CORPUS_DIR,
-    path.resolve(process.cwd(), "samples"),
-    path.resolve(process.cwd(), "../data/samples"),
+    configured || null,
+    path.join(process.cwd(), "samples"),
+    path.join(process.cwd(), "..", "data", "samples"),
   ].filter((v): v is string => Boolean(v));
 
   for (const dir of candidates) {

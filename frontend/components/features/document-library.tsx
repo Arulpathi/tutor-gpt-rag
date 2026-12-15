@@ -105,53 +105,64 @@ export function DocumentLibrary({
         )}
       </div>
 
-      {/* Drag & drop + native accessible file input */}
-      <div
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragActive(true);
-        }}
-        onDragLeave={() => setDragActive(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setDragActive(false);
-          void handleSelectedFile(e.dataTransfer.files?.[0]);
-        }}
-        className={cn(
-          "rounded-xl border border-dashed p-3 text-center transition-colors",
-          dragActive
-            ? "border-[var(--accent-primary)] bg-[var(--accent-soft)]"
-            : "border-[var(--border-subtle)] bg-[var(--bg-canvas)]",
-        )}
-      >
-        <input
-          ref={fileInputRef}
-          id={inputId}
-          type="file"
-          accept=".pdf,application/pdf"
-          className="sr-only"
-          onChange={(e) => void handleSelectedFile(e.target.files?.[0])}
-        />
-        <label htmlFor={inputId} className="flex flex-col items-center gap-1 cursor-pointer py-1">
-          <UploadCloud className="h-5 w-5 text-[var(--accent-primary)]" aria-hidden="true" />
-          <span className="text-xs font-medium text-[var(--text-primary)]">
-            Drop PDF here or <span className="text-[var(--accent-primary)] underline">browse</span>
-          </span>
-          <span className="text-[11px] text-[var(--text-secondary)]">
-            Digital PDF only · Max {formatBytes(maxUploadBytes)} · 100 pages
-          </span>
-        </label>
+      {/* Drag & drop + native accessible file input (disabled cleanly in synthetic-demo-only public mode) */}
+      {session?.public_demo_only ? (
+        <div
+          role="note"
+          className="rounded-xl border border-amber-300/70 bg-amber-50/70 p-3 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200 leading-relaxed"
+        >
+          <strong>Public Demo Mode:</strong> Uploads are restricted strictly to the 4 curated
+          synthetic sample PDFs (`PUBLIC_DEMO_ONLY_MODE=true`). Arbitrary public PDF uploads are
+          disabled to protect free-tier resources.
+        </div>
+      ) : (
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragActive(true);
+          }}
+          onDragLeave={() => setDragActive(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragActive(false);
+            void handleSelectedFile(e.dataTransfer.files?.[0]);
+          }}
+          className={cn(
+            "rounded-xl border border-dashed p-3 text-center transition-colors",
+            dragActive
+              ? "border-[var(--accent-primary)] bg-[var(--accent-soft)]"
+              : "border-[var(--border-subtle)] bg-[var(--bg-canvas)]",
+          )}
+        >
+          <input
+            ref={fileInputRef}
+            id={inputId}
+            type="file"
+            accept=".pdf,application/pdf"
+            className="sr-only"
+            onChange={(e) => void handleSelectedFile(e.target.files?.[0])}
+          />
+          <label htmlFor={inputId} className="flex flex-col items-center gap-1 cursor-pointer py-1">
+            <UploadCloud className="h-5 w-5 text-[var(--accent-primary)]" aria-hidden="true" />
+            <span className="text-xs font-medium text-[var(--text-primary)]">
+              Drop PDF here or <span className="text-[var(--accent-primary)] underline">browse</span>
+            </span>
+            <span className="text-[11px] text-[var(--text-secondary)]">
+              Digital PDF only · Max {formatBytes(maxUploadBytes)} · 100 pages
+            </span>
+          </label>
 
-        {uploadPercent !== null && (
-          <div className="mt-2 space-y-1">
-            <div className="flex justify-between text-[11px] text-[var(--text-secondary)]">
-              <span>{uploadPercent < 100 ? "Uploading PDF..." : "Parsing text & chunks..."}</span>
-              <span>{uploadPercent}%</span>
+          {uploadPercent !== null && (
+            <div className="mt-2 space-y-1">
+              <div className="flex justify-between text-[11px] text-[var(--text-secondary)]">
+                <span>{uploadPercent < 100 ? "Uploading PDF..." : "Parsing text & chunks..."}</span>
+                <span>{uploadPercent}%</span>
+              </div>
+              <progress value={uploadPercent} max={100} className="w-full h-1.5 rounded overflow-hidden" />
             </div>
-            <progress value={uploadPercent} max={100} className="w-full h-1.5 rounded overflow-hidden" />
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
 
       {clientError && (
         <div

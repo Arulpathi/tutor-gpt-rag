@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getBackendBaseUrl } from "@/lib/proxy";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 25;
 
 export async function GET() {
   const baseUrl = getBackendBaseUrl();
@@ -9,7 +10,7 @@ export async function GET() {
     const upstream = await fetch(`${baseUrl}/ready`, {
       method: "GET",
       cache: "no-store",
-      signal: AbortSignal.timeout(5_000),
+      signal: AbortSignal.timeout(20_000),
     });
     const text = await upstream.text();
     return new NextResponse(text, {

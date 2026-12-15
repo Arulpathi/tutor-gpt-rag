@@ -25,6 +25,9 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   output: process.env.NEXT_OUTPUT_STANDALONE === "1" ? "standalone" : undefined,
   outputFileTracingRoot: path.resolve(__dirname),
+  outputFileTracingIncludes: {
+    "/api/demo": ["./samples/*.pdf"],
+  },
   poweredByHeader: false,
   async headers() {
     return [

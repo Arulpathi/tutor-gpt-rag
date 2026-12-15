@@ -59,11 +59,14 @@ async def check_qdrant_readiness(settings: Settings) -> ProbeStatus:
 
     try:
         headers: dict[str, str] = {}
-        if settings.qdrant_api_key is not None:
+        target_path = "/readyz"
+        if settings.qdrant_api_key is not None and settings.qdrant_api_key.get_secret_value():
             headers["api-key"] = settings.qdrant_api_key.get_secret_value()
+            # Verify both Qdrant reachability and API-key authentication in remote/cloud deploys.
+            target_path = "/collections"
         async with httpx.AsyncClient(timeout=settings.qdrant_timeout_seconds) as client:
             response = await client.get(
-                f"{settings.qdrant_url.rstrip('/')}/readyz",
+                f"{settings.qdrant_url.rstrip('/')}{target_path}",
                 headers=headers,
             )
         return "ok" if response.status_code == status.HTTP_200_OK else "unavailable"
@@ -132,7 +135,8 @@ async def readiness_check(request: Request) -> JSONResponse:
         "database": ReadinessCheck(status=db_status),
         "qdrant": ReadinessCheck(status=qdrant_status),
     }
-    is_ready = all(check.status in {"ok", "skipped"} for check in checks.values())
+    allowed_statuses = {"ok"} if settings.app_env == "production" else {"ok", "skipped"}
+    is_ready = all(check.status in allowed_statuses for check in checks.values())
     payload = ReadinessResponse(
         status="ready" if is_ready else "not_ready",
         service=settings.app_name,
