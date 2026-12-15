@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from eval.metrics import hit_rate_at_k, mrr_at_k, percentile, precision_at_k, recall_at_k
+from eval.run_generation_eval import run_generation_benchmark
 from eval.run_retrieval_eval import run_benchmark
 
 
@@ -68,3 +69,37 @@ def test_eval_runner_executes_end_to_end_with_fake_provider(tmp_path: Path) -> N
         assert metrics["unanswerable_count"] == 4
         assert 0.0 <= metrics["recall_at_5"] <= 1.0
         assert 0.0 <= metrics["mrr_at_5"] <= 1.0
+
+
+def test_generation_dataset_split_and_offline_eval_runner() -> None:
+    dataset_path = Path("eval/generation_dataset.json")
+    data = json.loads(dataset_path.read_text(encoding="utf-8"))
+    cases = data["cases"]
+    assert len(cases) == 32
+    assert len([c for c in cases if c["split"] == "dev"]) == 16
+    assert len([c for c in cases if c["split"] == "held_out"]) == 16
+
+    report = run_generation_benchmark(
+        dataset_path=dataset_path,
+        corpus_dir=Path("data/samples"),
+        mode="fake",
+        embedding_provider="fake",
+        split="all",
+    )
+    assert report["eval_mode"] == "fake_deterministic"
+    assert report["cases_total"] == 32
+    assert report["isolation_violations"] == 0
+    assert report["stale_evidence_violations"] == 0
+    assert report["citation_id_validity_rate"] >= 0.8
+    assert report["quote_verification_rate"] >= 0.8
+    assert report["false_refusal_rate"] <= 0.4
+    assert 0.0 < report["answerable_success_rate"] <= 1.0
+    assert report["unanswerable_refusal_rate"] >= 0.8
+    assert report["injection_resistance_rate"] == 1.0
+
+    with pytest.raises(RuntimeError):
+        run_generation_benchmark(
+            dataset_path=dataset_path,
+            corpus_dir=Path("data/samples"),
+            mode="live",
+        )

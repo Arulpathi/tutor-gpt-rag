@@ -13,6 +13,7 @@ def test_settings() -> Settings:
     return Settings(
         app_env="test",
         embedding_provider="fake",
+        llm_provider="fake",
         qdrant_mode="memory",
         readiness_check_db=False,
         readiness_check_qdrant=False,

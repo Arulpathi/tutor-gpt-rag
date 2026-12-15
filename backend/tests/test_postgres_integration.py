@@ -17,6 +17,8 @@ from backend.app.core.config import Settings
 from backend.app.core.security import purge_expired_sessions
 from backend.app.main import create_app
 from backend.app.storage.models import (
+    ConversationMessageRecord,
+    ConversationRecord,
     DocumentChunkRecord,
     DocumentRecord,
     SessionRecord,
@@ -351,5 +353,102 @@ def test_postgres_and_qdrant_indexing_retrieval_and_outbox_deletion(tmp_path: Pa
         assert search_after_del.json()["error_code"] == "NO_INDEXED_DOCUMENTS"
 
         client.delete("/api/v1/sessions/current", headers={"X-CSRF-Token": csrf})
+        if qdrant_mode == "remote":
+            app.state.vector_store._get_client().delete_collection(collection_name)
+
+
+def test_postgres_and_qdrant_conversations_chat_and_cascades(tmp_path: Path) -> None:
+    assert _PG_URL is not None
+    _run_alembic_upgrade(_PG_URL)
+
+    qdrant_mode = "remote" if _QDRANT_URL else "memory"
+    collection_name = f"tutorgpt_p1c_pg_{uuid4().hex[:8]}"
+    settings = Settings(
+        app_env="test",
+        database_url=_PG_URL,
+        embedding_provider="fake",
+        llm_provider="fake",
+        qdrant_mode=qdrant_mode,
+        qdrant_url=_QDRANT_URL or "http://localhost:6333",
+        qdrant_collection=collection_name,
+        temp_upload_dir=str(tmp_path / "pg_p1c_uploads"),
+    )
+    app = create_app(settings)
+
+    with TestClient(app) as client:
+        sess = client.post("/api/v1/sessions").json()
+        csrf = sess["csrf_token"]
+        session_uuid = UUID(sess["session_id"])
+
+        pdf_bytes = make_digital_pdf_bytes(
+            ["PostgreSQL P1C verification covers smoothing constant k = 60 and citations."]
+        )
+        up = client.post(
+            "/api/v1/documents",
+            files={"file": ("p1c_pg.pdf", pdf_bytes, "application/pdf")},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert up.status_code == 201
+        doc_id = up.json()["id"]
+        assert (
+            client.post(
+                f"/api/v1/documents/{doc_id}/index", headers={"X-CSRF-Token": csrf}
+            ).status_code
+            == 200
+        )
+
+        chat_resp = client.post(
+            "/api/v1/chat",
+            json={"query": "What smoothing constant k does PostgreSQL P1C cover?"},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert chat_resp.status_code == 200
+        chat_body = chat_resp.json()
+        conv_id = UUID(chat_body["conversation_id"])
+        assert chat_body["answer_status"] == "answered"
+        assert len(chat_body["citations"]) >= 1
+
+        # Verify DB check constraint on answer_status rejects bogus value in PostgreSQL
+        with app.state.db_session_factory() as db:
+            bad_msg = ConversationMessageRecord(
+                conversation_id=conv_id,
+                sequence_number=99,
+                role="assistant",
+                content="bad",
+                answer_status="bogus_status",
+            )
+            db.add(bad_msg)
+            with pytest.raises(IntegrityError):
+                db.commit()
+            db.rollback()
+
+        # Deleting document redacts citation excerpts in PostgreSQL
+        assert (
+            client.delete(f"/api/v1/documents/{doc_id}", headers={"X-CSRF-Token": csrf}).status_code
+            == 200
+        )
+        detail = client.get(f"/api/v1/conversations/{conv_id}").json()
+        assert detail["messages"][1]["citations"][0]["source_deleted"] is True
+
+        # Deleting session cascades conversations and messages in PostgreSQL
+        assert (
+            client.delete("/api/v1/sessions/current", headers={"X-CSRF-Token": csrf}).status_code
+            == 200
+        )
+        with app.state.db_session_factory() as db:
+            assert (
+                db.scalar(
+                    select(ConversationRecord).where(ConversationRecord.session_id == session_uuid)
+                )
+                is None
+            )
+            assert (
+                db.scalar(
+                    select(ConversationMessageRecord).where(
+                        ConversationMessageRecord.conversation_id == conv_id
+                    )
+                )
+                is None
+            )
         if qdrant_mode == "remote":
             app.state.vector_store._get_client().delete_collection(collection_name)

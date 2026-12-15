@@ -37,7 +37,7 @@ class Settings(BaseSettings):
 
     app_name: str = Field(default="TutorGPT", min_length=1, max_length=80)
     app_env: Literal["development", "test", "staging", "production"] = "development"
-    app_version: str = Field(default="0.3.0", min_length=1, max_length=32)
+    app_version: str = Field(default="0.4.0", min_length=1, max_length=32)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     host: str = Field(default="0.0.0.0", min_length=1)
     port: int = Field(default=8000, ge=1, le=65535)
@@ -115,10 +115,27 @@ class Settings(BaseSettings):
     bm25_max_cached_sessions: int = Field(default=100, ge=1, le=5000)
     bm25_max_chunks_per_session: int = Field(default=3000, ge=100, le=50000)
 
-    # LLM configuration (planned P1C; unused in P1B)
-    llm_provider: Literal["groq"] = "groq"
+    # LLM & Grounded Generation configuration (P1C; lazy HTTP client, zero calls on import)
+    llm_provider: Literal["groq", "fake"] = "groq"
     groq_api_key: SecretStr | None = None
-    groq_model: str = Field(default="llama-3.1-8b-instant", min_length=1)
+    groq_base_url: str = Field(default="https://api.groq.com/openai/v1", min_length=1)
+    groq_model: str = Field(default="openai/gpt-oss-20b", min_length=1)
+    groq_temperature: float = Field(default=0.1, ge=0.0, le=1.0)
+    groq_max_output_tokens: int = Field(default=700, ge=64, le=4096)
+    groq_timeout_seconds: float = Field(default=15.0, gt=0.5, le=120.0)
+    groq_max_retries: int = Field(default=1, ge=0, le=3)
+    llm_max_concurrent_requests: int = Field(default=4, ge=1, le=32)
+    llm_session_chat_turn_limit: int = Field(default=20, ge=1, le=500)
+    llm_server_outbound_limit: int = Field(default=120, ge=1, le=5000)
+    llm_rate_limit_window_seconds: int = Field(default=3600, ge=1, le=86400)
+
+    chat_history_max_messages: int = Field(default=6, ge=0, le=50)
+    chat_evidence_max_tokens: int = Field(default=3000, ge=256, le=32000)
+    chat_model_context_window: int = Field(default=32768, ge=2048, le=131072)
+    chat_prompt_safety_margin_tokens: int = Field(default=512, ge=64, le=4096)
+    max_conversations_per_session: int = Field(default=20, ge=1, le=200)
+    max_messages_per_conversation: int = Field(default=100, ge=2, le=1000)
+    max_chat_message_chars: int = Field(default=2000, ge=50, le=10000)
 
     demo_mode: bool = False
 

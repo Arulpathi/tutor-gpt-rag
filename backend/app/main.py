@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import OperationalError, ProgrammingError
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from backend.app.api.routes import documents, health, retrieval, sessions
+from backend.app.api.routes import conversations, documents, health, retrieval, sessions
 from backend.app.core.config import Settings, get_settings
 from backend.app.core.errors import register_exception_handlers
 from backend.app.core.logging import configure_logging, redact_sensitive_text, request_id_ctx
@@ -23,6 +23,7 @@ from backend.app.core.rate_limit import SlidingWindowRateLimiter
 from backend.app.core.security import purge_expired_sessions, recover_stale_documents
 from backend.app.ingestion.pdf_parser import ParsedPdfResult, parse_pdf_isolated
 from backend.app.providers.embeddings import EmbeddingProvider, build_embedding_provider
+from backend.app.providers.llm import LLMProvider, build_llm_provider
 from backend.app.rag.bm25 import SessionBM25Cache
 from backend.app.schemas.errors import ErrorResponse
 from backend.app.storage.database import build_db_engine, build_session_factory
@@ -134,6 +135,7 @@ def create_app(
     pdf_parser: PdfParserCallable | None = None,
     embedding_provider: EmbeddingProvider | None = None,
     vector_store: QdrantVectorStore | None = None,
+    llm_provider: LLMProvider | None = None,
 ) -> FastAPI:
     """Create and configure the FastAPI application without side-effect downloads."""
     resolved_settings = settings or get_settings()
@@ -143,6 +145,7 @@ def create_app(
     db_session_factory = build_session_factory(db_engine)
     resolved_embedder = embedding_provider or build_embedding_provider(resolved_settings)
     resolved_vector_store = vector_store or build_vector_store(resolved_settings)
+    resolved_llm_provider = llm_provider or build_llm_provider(resolved_settings)
     bm25_cache = SessionBM25Cache(
         max_cached_sessions=resolved_settings.bm25_max_cached_sessions,
         max_chunks_per_session=resolved_settings.bm25_max_chunks_per_session,
@@ -182,6 +185,7 @@ def create_app(
             cleanup_task.cancel()
             with suppress(asyncio.CancelledError):
                 await cleanup_task
+            resolved_llm_provider.close()
             resolved_vector_store.close()
             engine = getattr(app_instance.state, "db_engine", None)
             if engine is not None:
@@ -205,9 +209,13 @@ def create_app(
     application.state.indexing_semaphore = asyncio.Semaphore(
         resolved_settings.max_concurrent_indexing
     )
+    application.state.llm_semaphore = asyncio.Semaphore(
+        resolved_settings.llm_max_concurrent_requests
+    )
     application.state.pdf_parser = pdf_parser or parse_pdf_isolated
     application.state.embedding_provider = resolved_embedder
     application.state.vector_store = resolved_vector_store
+    application.state.llm_provider = resolved_llm_provider
     application.state.bm25_cache = bm25_cache
 
     allow_credentials = "*" not in resolved_settings.allowed_origins
@@ -257,6 +265,7 @@ def create_app(
     application.include_router(sessions.router)
     application.include_router(documents.router)
     application.include_router(retrieval.router)
+    application.include_router(conversations.router)
     return application
 
 

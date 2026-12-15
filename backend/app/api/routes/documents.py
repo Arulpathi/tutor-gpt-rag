@@ -33,6 +33,7 @@ from backend.app.ingestion.pdf_parser import ParsedPdfResult
 from backend.app.ingestion.validation import sanitize_display_filename, stream_upload_to_temp
 from backend.app.providers.embeddings import EmbeddingProvider
 from backend.app.rag.bm25 import SessionBM25Cache
+from backend.app.rag.chat_service import scrub_deleted_document_from_conversations
 from backend.app.schemas.documents import (
     DocumentChunkListResponse,
     DocumentChunkResponse,
@@ -1003,6 +1004,12 @@ def delete_document(
         document_id=doc_id,
         collection_name=settings.qdrant_collection,
         reason="document_delete",
+    )
+    scrub_deleted_document_from_conversations(
+        db,
+        session_id=session.id,
+        document_id=doc_id,
+        updated_at=utc_now(),
     )
     db.delete(doc)
     db.commit()

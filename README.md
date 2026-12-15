@@ -1,7 +1,7 @@
 # TutorGPT — Citation-Grounded AI Document Intelligence
 
-> **Current Status:** **P1B Complete (Pending Review) — Embeddings, Qdrant Vector Indexing, Dense / BM25 / Hybrid RRF Retrieval & Reproducible Benchmark**  
-> Groq LLM answer synthesis & streaming (**P1C**), Next.js TypeScript frontend (**P2–P3**), optional post-V1 OCR (`pytesseract`) & DOCX/Markdown ingestion, and live deployment are **not yet implemented**. `POST /api/v1/retrieval/search` returns ranked, PostgreSQL-revalidated evidence chunks without natural-language generation.
+> **Current Status:** **P1C Implemented (Pending Review) — Multi-Turn Conversations, Grounded Groq/Fake LLM Synthesis & Deterministic Citation Verification**  
+> Next.js TypeScript frontend (**P2–P3**), optional post-V1 OCR (`pytesseract`) & DOCX/Markdown ingestion, and live deployment are **not yet implemented**. Real Groq live LLM evaluation was **not executed** in this environment because no `GROQ_API_KEY` is configured; deterministic offline generation evaluation and mocked Groq HTTP tests verify all pipeline contracts.
 
 ---
 
@@ -15,71 +15,58 @@
 
 ---
 
-## Implemented (P0–P1B) vs. Planned (P1C–P3)
+## Privacy & External Processing Disclosure
 
-- **Implemented in P0 + P1A + P1B:**
-  - FastAPI modular monolith (`backend/app/main.py`, v`0.3.0`) with zero model downloads or network calls at import time
-  - Non-blocking `GET /health` and `GET /ready` with bounded PostgreSQL + Qdrant readiness probes
-  - Anonymous server-issued sessions (`POST/GET/DELETE /api/v1/sessions`), HMAC-SHA256 token hashing, periodic session purge & stale-job recovery, `HttpOnly` + `SameSite=Lax` cookies, and `Origin`/`Sec-Fetch-Site`/`X-CSRF-Token` enforcement
-  - PostgreSQL 16 + SQLAlchemy 2.x + Alembic migrations (`0001`, `0002`) for `sessions`, `documents`, `document_chunks`, and durable `vector_cleanup_outbox`
-  - Secure digital PDF upload (`POST/GET/DELETE /api/v1/documents`, `GET /api/v1/documents/{id}/chunks`) with early ASGI multipart limit, isolated killable `pypdf` subprocess parsing, scanned/OCR-required detection, and deterministic page-aware `BAAI/bge-small-en-v1.5` WordPiece chunking (`384` tokens, `64` overlap)
-  - Modular `EmbeddingProvider` (`FastEmbed` CPU ONNX `BAAI/bge-small-en-v1.5` 384d + `FakeEmbeddingProvider` for offline CI)
-  - Qdrant vector indexing (`POST /api/v1/documents/{id}/index`, `indexing -> ready | failed`), collection compatibility validation, minimal metadata payload (no raw text duplicated in Qdrant), and transactional `vector_cleanup_outbox` reconciliation
-  - Scoped Dense, code-preserving Okapi BM25, and Hybrid Reciprocal Rank Fusion (`k=60`, `20` candidates -> top `5`) via `POST /api/v1/retrieval/search` with authoritative PostgreSQL revalidation
-  - Synthetic 4-PDF corpus (`data/samples/`), 28-query dev/held-out benchmark (`eval/benchmark_dataset.json`), and reproducible CLI runner (`eval/run_retrieval_eval.py`)
+- Embeddings (`BAAI/bge-small-en-v1.5` via FastEmbed ONNX) and retrieval (Qdrant + BM25) run **locally**.
+- Answer generation with `LLM_PROVIDER=groq` transmits selected retrieved document excerpts, your question, and bounded recent conversation history to **Groq** (`api.groq.com`). Because external inference is used when `LLM_PROVIDER=groq`, **TutorGPT is not a local-only or fully private generation system**—do not upload employer, customer, student PII, or confidential records. `POST /api/v1/chat` enforces an explicit `external_processing_consented=true` gate before outbound Groq transmission.
+
+---
+
+## Implemented (P0–P1C) vs. Planned (P2–P3)
+
+- **Implemented in P0–P1C:**
+  - FastAPI modular monolith (`backend/app/main.py`, v`0.4.0`) with zero network calls or weight downloads at import time
+  - Anonymous sessions (`POST/GET/DELETE /api/v1/sessions*`), HMAC-SHA256 tokens, `HttpOnly` + `SameSite=Lax` cookies, CSRF & `Origin` checks, periodic purge, and stale-job recovery
+  - PostgreSQL 16 + Alembic (`0001`–`0003`) for `sessions`, `documents`, `document_chunks`, `vector_cleanup_outbox`, `conversations`, and `conversation_messages`
+  - Isolated `pypdf` ingestion + deterministic `384`/`64`-token page-aware chunking
+  - FastEmbed (`BAAI/bge-small-en-v1.5`, pinned HF revision) + Qdrant (`384d` cosine, generation-fenced outbox cleanup, model/version isolation) + Okapi BM25 + Hybrid RRF (`k=60`) via `POST /api/v1/retrieval/search`
+  - Modular `LLMProvider` (`GroqLLMProvider` with `openai/gpt-oss-20b` native `json_schema` / JSON mode fallback + `FakeLLMProvider`), conservative model-aware context budgeting (`3,000` evidence tokens, `6` history messages, `700` max output tokens), XML-escaped `<evidence>` prompt boundaries, deterministic ID/quote/PostgreSQL citation validation, explicit insufficient-evidence & retrieval-only fallback states, per-session & global outbound quotas (`zero` refunds), and multi-turn `POST/GET/DELETE /api/v1/conversations*` & `POST /api/v1/chat`
+  - Retrieval benchmark (`28` queries) + Grounded generation benchmark (`32` multi-turn/adversarial cases)
 - **Planned (Not Yet Implemented):**
-  - **P1C:** Groq LLM provider abstraction, context token budgeting, strict citation verification, and insufficient-evidence refusal
-  - **P2–P3:** Next.js App Router + TypeScript + Tailwind UI, optional post-V1 OCR (`pytesseract`) & DOCX/Markdown support, and verified free-tier deployment
+  - **P2–P3:** Next.js App Router + TypeScript + Tailwind UI, optional post-V1 OCR / DOCX extensions, and free-tier cloud deployment
 
 ---
 
 ## Local Setup & Commands
 
-### Docker Compose (Recommended — Backend + PostgreSQL 16 + Qdrant)
+### Docker Compose (Backend + PostgreSQL 16 + Qdrant)
 
 ```bash
 docker compose up --build
 ```
 
 - Backend API & OpenAPI docs: `http://127.0.0.1:8000/docs`
-- PostgreSQL bound to `127.0.0.1:5433` (`POSTGRES_HOST_PORT` configurable; internal Compose port `5432`)
-- Qdrant bound to `127.0.0.1:6333`
+- PostgreSQL: `127.0.0.1:5433` | Qdrant: `127.0.0.1:6333`
 
-### Windows PowerShell Local Setup (Python 3.12+)
-
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -r requirements-dev.txt
-Copy-Item .env.example .env
-
-# Run migrations against PostgreSQL on localhost:5433
-$env:DATABASE_URL = "postgresql+psycopg://tutorgpt:tutorgpt_local_dev@127.0.0.1:5433/tutorgpt"
-alembic upgrade head
-
-uvicorn backend.app.main:app --reload --port 8000
-```
-
-### Verification, Integration & Benchmark Commands
+### Windows PowerShell Verification & Evaluation Commands
 
 ```powershell
-# Lint, format, unit/in-memory integration tests, and CVE audit
+# Lint, format, unit/in-memory pytest, and CVE audit
 ruff check .
 ruff format --check .
 pytest -v
 pip-audit -r requirements-dev.txt
 
-# Run including real PostgreSQL 16 + real Qdrant server integration tests
+# Real PostgreSQL 16 + Real Qdrant server integration tests
 $env:TEST_POSTGRES_URL = "postgresql://tutorgpt:tutorgpt_local_dev@127.0.0.1:5433/tutorgpt"
 $env:TEST_QDRANT_URL = "http://127.0.0.1:6333"
 pytest -v
 
-# Reproducible FastEmbed (BAAI/bge-small-en-v1.5) retrieval benchmark
+# Reproducible Retrieval & Generation Evaluation
 python -m eval.run_retrieval_eval --provider fastembed --split all --qdrant-mode memory
-
-# Regenerate synthetic test corpus
-python scripts/generate_synthetic_corpus.py
+python -m eval.run_generation_eval --mode fake --embedding-provider fastembed --split all
+# Opt-in live Groq evaluation (requires $env:GROQ_API_KEY):
+# python -m eval.run_generation_eval --mode live --embedding-provider fastembed --max-requests 40
 ```
 
 See [docs/API.md](docs/API.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SECURITY.md](docs/SECURITY.md), [docs/EVALUATION.md](docs/EVALUATION.md), [docs/INTERVIEW_GUIDE.md](docs/INTERVIEW_GUIDE.md), and [docs/PROGRESS.md](docs/PROGRESS.md).

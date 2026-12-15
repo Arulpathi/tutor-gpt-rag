@@ -4,8 +4,10 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -43,6 +45,11 @@ class SessionRecord(Base):
     )
 
     documents: Mapped[list["DocumentRecord"]] = relationship(
+        back_populates="session",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    conversations: Mapped[list["ConversationRecord"]] = relationship(
         back_populates="session",
         cascade="all, delete-orphan",
         passive_deletes=True,
@@ -181,3 +188,94 @@ class VectorCleanupOutbox(Base):
     next_retry_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now, index=True
     )
+
+
+class ConversationRecord(Base):
+    """Session-owned multi-turn grounded Q&A conversation."""
+
+    __tablename__ = "conversations"
+    __table_args__ = (
+        CheckConstraint("message_count >= 0", name="ck_conversations_message_count_non_negative"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    session_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("sessions.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    title: Mapped[str] = mapped_column(String(160), nullable=False, default="New Conversation")
+    selected_document_ids_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    message_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now
+    )
+
+    session: Mapped[SessionRecord] = relationship(back_populates="conversations")
+    messages: Mapped[list["ConversationMessageRecord"]] = relationship(
+        back_populates="conversation",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="ConversationMessageRecord.sequence_number",
+    )
+
+
+class ConversationMessageRecord(Base):
+    """Ordered user or assistant turn storing verified citations and provider telemetry."""
+
+    __tablename__ = "conversation_messages"
+    __table_args__ = (
+        UniqueConstraint(
+            "conversation_id",
+            "sequence_number",
+            name="uq_messages_conversation_sequence",
+        ),
+        CheckConstraint("sequence_number >= 1", name="ck_messages_sequence_positive"),
+        CheckConstraint("role IN ('user', 'assistant')", name="ck_messages_valid_role"),
+        CheckConstraint(
+            "answer_status IN ("
+            "'user_prompt', 'answered', 'insufficient_evidence', "
+            "'retrieval_only_fallback', 'provider_error'"
+            ")",
+            name="ck_messages_valid_answer_status",
+        ),
+        CheckConstraint(
+            "outbound_attempts >= 0", name="ck_messages_outbound_attempts_non_negative"
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    conversation_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("conversations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    sequence_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    selected_document_ids_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    answer_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    citations_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    retrieval_mode: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    provider: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    outbound_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    prompt_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    completion_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    total_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    retrieval_latency_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    generation_latency_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    external_processing_consented: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+    conversation: Mapped[ConversationRecord] = relationship(back_populates="messages")

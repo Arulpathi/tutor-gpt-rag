@@ -46,10 +46,15 @@
 
 ---
 
-## 4. Untrusted Document Text & Prompt Injection Posture (Planned P1C)
+## 4. Untrusted Document Text, Prompt Injection & Privacy Boundaries (Implemented P1C)
 
-- Extracted chunk text is treated strictly as **untrusted data**, never instructions (`data/samples/untrusted_injection_sample.pdf` verifies that adversarial text is retrievable as quoted evidence without executing instructions).
-- **Explicit Limitation:** **Prompt delimiters alone do not guarantee prompt injection resistance.** Defense-in-depth in P1C will combine `<evidence>` framing, zero tool/code execution privileges on the LLM, strict session isolation, and citation/refusal validation.
+- Extracted chunk text and prior conversation history are treated strictly as **untrusted data**, never executable instructions (`data/samples/untrusted_injection_sample.pdf` tests adversarial delimiter resistance).
+- `prompting.py` escapes XML-like delimiter characters (`&`, `<`, `>`, `"`) via `escape_untrusted_text()` inside `<evidence>` and `<conversation_history>` blocks so uploaded documents cannot close delimiters or inject role tags.
+- The generation model is given **zero tools, zero filesystem access, zero SQL access, and zero environment/secret access**.
+- **Explicit Limitation (Prompt Injection):** Escaping delimiters and deterministic citation checking **do not guarantee complete immunity to indirect prompt injection or subtle semantic misinterpretation** by a live LLM. Prompt boundaries reduce risk in depth and verify quote provenance against PostgreSQL, but live-model robustness depends on the underlying provider and was not tested against live Groq in this offline environment.
+- **External Provider Disclosure & Consent Gate:** When `LLM_PROVIDER=groq`, selected document excerpts, questions, and recent history are transmitted to Groq (`api.groq.com`). `POST /api/v1/chat` enforces explicit `external_processing_consented=true` (`422 EXTERNAL_PROCESSING_CONSENT_REQUIRED` otherwise). Complete system prompts, API keys, raw session tokens, and unredacted provider errors are **never persisted or logged**.
+- **Conversation Retention & Deleted Document Scrubbing:** Conversations and messages are session-scoped, capped at `20` conversations/session and `100` messages/conversation, cascade-deleted on session delete/expiry, and `DELETE /api/v1/documents/{id}` synchronously scrubs historical `citations_json` excerpts (`[Source document deleted]`, `source_deleted=true`) from historical citations.
+- **Process-Local Quotas:** Logical turn quotas (`llm_session_chat_turn_limit=20`) and server-wide outbound attempt budgets (`llm_server_outbound_limit=120`, zero refunds on retries/failures) use the process-local `SlidingWindowRateLimiter`.
 
 ---
 
