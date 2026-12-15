@@ -1,0 +1,139 @@
+"""SQLAlchemy ORM models for sessions, documents, and page-aware chunks."""
+
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
+
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    Uuid,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from backend.app.storage.database import Base
+
+
+def utc_now() -> datetime:
+    """Return current timezone-aware UTC timestamp."""
+    return datetime.now(UTC)
+
+
+class SessionRecord(Base):
+    """Anonymous server-issued session storing only hashed credentials."""
+
+    __tablename__ = "sessions"
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    csrf_token: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+    documents: Mapped[list["DocumentRecord"]] = relationship(
+        back_populates="session",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class DocumentRecord(Base):
+    """Uploaded document metadata and explicit P1A ingestion lifecycle state."""
+
+    __tablename__ = "documents"
+    __table_args__ = (
+        UniqueConstraint(
+            "session_id", "content_sha256", name="uq_documents_session_content_sha256"
+        ),
+        CheckConstraint("file_size_bytes > 0", name="ck_documents_file_size_positive"),
+        CheckConstraint(
+            "page_count IS NULL OR page_count >= 0", name="ck_documents_page_count_non_negative"
+        ),
+        CheckConstraint(
+            "extracted_char_count >= 0", name="ck_documents_extracted_char_count_non_negative"
+        ),
+        CheckConstraint("chunk_count >= 0", name="ck_documents_chunk_count_non_negative"),
+        CheckConstraint(
+            "status IN ('uploaded', 'parsing', 'parsed', 'failed')",
+            name="ck_documents_valid_status",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    session_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("sessions.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    file_size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    page_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    extracted_char_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    chunk_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="uploaded")
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now
+    )
+
+    session: Mapped[SessionRecord] = relationship(back_populates="documents")
+    chunks: Mapped[list["DocumentChunkRecord"]] = relationship(
+        back_populates="document",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="DocumentChunkRecord.chunk_index",
+    )
+
+
+class DocumentChunkRecord(Base):
+    """Deterministic page-aware token chunk linked strictly to its parent document."""
+
+    __tablename__ = "document_chunks"
+    __table_args__ = (
+        UniqueConstraint("document_id", "chunk_index", name="uq_chunks_document_chunk_index"),
+        Index("ix_chunks_document_page", "document_id", "page_number"),
+        CheckConstraint("page_number >= 1", name="ck_chunks_page_number_one_based"),
+        CheckConstraint("chunk_index >= 0", name="ck_chunks_chunk_index_non_negative"),
+        CheckConstraint("token_count > 0", name="ck_chunks_token_count_positive"),
+        CheckConstraint("char_start >= 0", name="ck_chunks_char_start_non_negative"),
+        CheckConstraint("char_end > char_start", name="ck_chunks_char_end_gt_start"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    document_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("documents.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    page_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    chunk_uid: Mapped[str] = mapped_column(String(64), nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    token_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    char_start: Mapped[int] = mapped_column(Integer, nullable=False)
+    char_end: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+    document: Mapped[DocumentRecord] = relationship(back_populates="chunks")

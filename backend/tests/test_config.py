@@ -64,11 +64,23 @@ def test_production_rejects_wildcard_cors_origin() -> None:
         )
 
 
+def test_production_requires_secure_cookies() -> None:
+    with pytest.raises(ValidationError):
+        Settings(
+            app_env="production",
+            session_secret=SecretStr("a_very_strong_random_session_secret_value_123456"),
+            allowed_origins="https://tutorgpt.example.com",
+            session_cookie_secure=False,
+        )
+
+
 def test_production_accepts_valid_secret_and_origins() -> None:
     settings = Settings(
         app_env="production",
         session_secret=SecretStr("a_very_strong_random_session_secret_value_123456"),
         allowed_origins="https://tutorgpt.example.com",
+        session_cookie_secure=True,
     )
     assert settings.app_env == "production"
     assert settings.allowed_origins == ["https://tutorgpt.example.com"]
+    assert settings.session_cookie_secure is True

@@ -1,0 +1,4 @@
+Tokenizer assets in this directory (`tokenizer.json`, `tokenizer_config.json`) are
+from BAAI/bge-small-en-v1.5 (MIT License) and are used strictly offline for
+token-count compatibility during page-aware chunking. No embedding model weights
+are bundled or downloaded here.

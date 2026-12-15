@@ -9,11 +9,12 @@ import anyio
 import httpx
 from fastapi import APIRouter, Request, status
 from fastapi.responses import JSONResponse
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
 from backend.app.core.config import Settings
 from backend.app.schemas.health import HealthResponse, ReadinessCheck, ReadinessResponse
+from backend.app.storage.database import build_db_engine
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["health"])
@@ -21,20 +22,6 @@ router = APIRouter(tags=["health"])
 ProbeStatus = Literal["ok", "skipped", "unavailable"]
 DatabaseProbeCallable = Callable[[Settings, Engine | None], ProbeStatus | Awaitable[ProbeStatus]]
 QdrantProbeCallable = Callable[[Settings], ProbeStatus | Awaitable[ProbeStatus]]
-
-
-def build_db_engine(settings: Settings) -> Engine:
-    """Create a SQLAlchemy engine with bounded connection timeout and pre-ping."""
-    connect_args: dict[str, object]
-    if settings.database_url.startswith("sqlite://"):
-        connect_args = {"timeout": settings.db_connect_timeout_seconds}
-    else:
-        connect_args = {"connect_timeout": settings.db_connect_timeout_seconds}
-    return create_engine(
-        settings.database_url,
-        pool_pre_ping=True,
-        connect_args=connect_args,
-    )
 
 
 def _check_database_sync(settings: Settings, engine: Engine | None) -> ProbeStatus:

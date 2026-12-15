@@ -1,65 +1,63 @@
 # Architecture — TutorGPT (`tutor-gpt-rag`)
 
-## 1. Architectural Style
+## 1. Architectural Style & Module Boundaries
 
-TutorGPT is designed as a **modular monolith Python backend** paired with a **Next.js TypeScript frontend**, avoiding unnecessary microservices, distributed task queues (Celery/Redis), or orchestration frameworks (LangChain/LlamaIndex/LangGraph).
+TutorGPT is a **modular monolith Python 3.12 + FastAPI backend** designed to pair with a **Next.js TypeScript frontend** (planned P2), avoiding unnecessary microservices, Celery, Redis, LangChain, LlamaIndex, or LangGraph.
 
-### Module Boundaries (`backend/app/`)
-
-| Package | Responsibility | P0 State |
+| Package | Responsibility | Current State |
 | :--- | :--- | :--- |
-| `core/` | Environment settings validation (`config.py`), redacting JSON logging (`logging.py`), sanitized global exception handlers (`errors.py`) | Implemented |
-| `api/routes/` | FastAPI HTTP routers (`health.py` in P0; `documents.py`, `chat.py`, `sessions.py` in P1) | `/health`, `/ready` implemented |
-| `schemas/` | Pydantic v2 request/response and error contracts | `health.py`, `errors.py` implemented |
-| `ingestion/` | Upload magic-byte/size validation, PDF/DOCX/TXT extraction, page-aware chunking | Package stub (P1) |
-| `storage/` | SQLAlchemy/Alembic metadata models, session credentials, Qdrant collection client | Package stub (P1) |
-| `rag/` | Dense + BM25 + RRF retrieval, context token budgeting, citation verification, refusal | Package stub (P1) |
-| `providers/` | FastEmbed (`BAAI/bge-small-en-v1.5`) and Groq LLM client abstraction | Package stub (P1) |
-
-### Startup & Readiness Guarantees
-
-- **Zero Import Side Effects:** Importing `backend.app.main` performs zero model downloads, zero database connections, and zero external API calls.
-- **Liveness vs. Readiness:**
-  - `GET /health` verifies process liveness only (`200 OK`).
-  - `GET /ready` checks configuration integrity and enabled backing dependencies (`database` via `SELECT 1`, `qdrant` via `/readyz` with a 2.0s timeout), returning `503 Service Unavailable` when an enabled dependency is down.
+| `core/` | Settings validation & PostgreSQL URL normalization (`config.py`), defense-in-depth redacting JSON logging (`logging.py`), sanitized error envelopes (`errors.py`), bounded sliding-window rate limiter (`rate_limit.py`), session/CSRF auth (`security.py`) | Implemented (P0 + P1A) |
+| `api/routes/` | `health.py` (`/health`, `/ready`), `sessions.py` (`/api/v1/sessions*`), `documents.py` (`/api/v1/documents*`) | Implemented (P0 + P1A) |
+| `schemas/` | Pydantic v2 contracts (`health.py`, `errors.py`, `sessions.py`, `documents.py`) | Implemented (P0 + P1A) |
+| `storage/` | SQLAlchemy 2.x ORM (`models.py`, `database.py`) and Alembic migrations (`migrations/`) | Implemented (P1A) |
+| `ingestion/` | Streaming upload validation (`validation.py`), isolated `pypdf` subprocess parser (`pdf_parser.py`, `pdf_worker.py`), offline `BAAI/bge-small-en-v1.5` WordPiece chunker (`chunker.py`) | Implemented (P1A) |
+| `rag/` | Dense + BM25 + RRF retrieval, context token budgeting, citation checks, refusal | Package stub (Planned P1B) |
+| `providers/` | FastEmbed (`BAAI/bge-small-en-v1.5`) and Groq LLM client abstraction | Package stub (Planned P1B) |
 
 ---
 
-## 2. Dependency Licensing Review
+## 2. Database Design (`sessions`, `documents`, `document_chunks`)
 
-Before implementing P1 document parsing, core and planned dependencies were verified directly against PyPI package metadata (`license_expression`, `license`, and Trove classifiers):
+- **Primary Engine:** PostgreSQL 16 (`psycopg[binary]`, with SQLite + `PRAGMA foreign_keys=ON` for lightweight unit tests).
+- **Schema Decisions:**
+  - `sessions`: UUID primary key, HMAC-SHA256 `token_hash` (never plaintext), `csrf_token`, `expires_at` index, UTC timestamps.
+  - `documents`: UUID primary key, `session_id` FK (`ON DELETE CASCADE`), sanitized display `filename`, `content_sha256`, `file_size_bytes`, `page_count`, `extracted_char_count`, `chunk_count`, `status` (`uploaded | parsing | parsed | failed`), sanitized `error_code` / `error_message`, and `UniqueConstraint("session_id", "content_sha256")` for **session-scoped deduplication** without leaking cross-session document existence.
+  - `document_chunks`: UUID primary key, `document_id` FK (`ON DELETE CASCADE`), 1-based `page_number`, `chunk_index`, deterministic `chunk_uid`, `text`, `token_count`, `char_start`, `char_end`, and `UniqueConstraint("document_id", "chunk_index")`. Ownership is **not** duplicated onto `document_chunks`; all chunk access joins through `documents.session_id`.
+- **Reserved P1B States:** `indexing` and `ready` are intentionally disallowed by the P1A `ck_documents_valid_status` check constraint until Qdrant vector indexing is implemented in P1B.
 
-| Candidate / Package | Verified PyPI License | Decision | Rationale |
+---
+
+## 3. Digital PDF Ingestion & Page-Aware Chunking Flow
+
+1. **Early Multipart Guard (`UploadRequestSizeLimitMiddleware`):** Inspects `Content-Length` and streams `http.request` body chunks, returning `413 PAYLOAD_TOO_LARGE` before `python-multipart` buffers oversized bodies.
+2. **Validation & Temp Streaming:** Sanitizes display filename, verifies `.pdf` extension + `%PDF-` signature, streams `64 KB` chunks into a server-generated UUID temp file while computing SHA-256, checks per-session deduplication and quotas (`5` docs / `25 MB`), and guarantees temp-file deletion in `finally`.
+3. **Subprocess-Isolated Parsing (`pdf_worker.py`):** Runs `pypdf.PdfReader` inside a separate child process with POSIX memory `RLIMIT_AS` (where supported), `100`-page cap, `500,000`-char extraction cap, encrypted/malformed rejection, scanned/image-only detection (`OCR_REQUIRED`), and `proc.kill()` on timeout (`30s`).
+4. **Parser Selection:** Measured `pypdf 7.4.0` extraction on the synthetic corpus (`data/samples/cs204_lecture_notes.pdf`, `cs204_syllabus.pdf`) cleanly preserved headings, identifiers (`CS204-FICT`), and table row text, so `pdfplumber` was **not** added in P1A.
+5. **Deterministic Token Chunking (`chunker.py`):** Uses `tokenizers` (`Apache-2.0`) with the offline `BAAI/bge-small-en-v1.5` (`MIT`) `tokenizer.json` (`711 KB`, zero model weights downloaded), splitting within each page independently (`target=384`, `overlap=64`, `max_chunks=600`) with exact `(char_start, char_end)` source offsets.
+
+---
+
+## 4. Dependency Licensing Review (PyPI Verified)
+
+| Package | Verified PyPI License | Status | Notes |
 | :--- | :--- | :--- | :--- |
-| **PyMuPDF (`fitz`)** | **Dual Licensed (`AGPL-3.0` or Artifex Commercial)** | **Rejected** | AGPL-3.0 requires source disclosure over network interaction unless a commercial Artifex license is purchased. |
-| **`pypdf`** | **BSD-3-Clause** | **Selected (Primary PDF)** | Permissive license, pure Python, fast digital text & page extraction with no copyleft obligation. |
-| **`pdfplumber`** | **MIT** (`pdfminer.six`: **MIT**) | **Selected (Table/Layout Fallback)** | Permissive MIT license; strong table/coordinate extraction only if justified by measured `pypdf` failures. |
-| **`python-docx`** | **MIT** | **Planned (Post-V1 DOCX)** | Permissive license for post-vertical-slice DOCX support. |
-| **`pytesseract` + Tesseract OCR** | **Apache-2.0** | **Deferred (Post-V1 OCR)** | Permissive license; added only after the digital PDF vertical slice is verified. |
-| **`fastapi` / `pydantic` / `pydantic-settings` / `SQLAlchemy` / `alembic` / `pytest` / `ruff`** | **MIT** | **Selected** | Permissive, industry-standard Python backend and testing stack. |
-| **`uvicorn` / `httpx`** | **BSD-3-Clause** | **Selected** | Permissive ASGI server and HTTP client stack. |
-| **`fastembed` / `qdrant-client` / `rank-bm25` / `groq` / `pip-audit`** | **Apache-2.0** | **Selected / Planned (P1)** | Permissive licensing, lightweight CPU ONNX inference without PyTorch bloat. |
-| **`psycopg` / `psycopg-binary`** | **LGPL-3.0-only** | **Selected** | Standard PostgreSQL v3 driver; dynamically imported Python database adapter without AGPL network-copyleft triggers. |
+| **`PyMuPDF` (`fitz`)** | Dual (`AGPL-3.0` / Commercial) | **Rejected** | Network-API copyleft trigger |
+| **`pypdf`** | `BSD-3-Clause` | **Installed (P1A)** | Primary digital PDF parser |
+| **`python-multipart`** | `Apache-2.0` | **Installed (P1A)** | Multipart upload parsing |
+| **`tokenizers`** | `Apache-2.0` | **Installed (P1A)** | Offline BGE WordPiece tokenization |
+| **`fastapi` / `pydantic` / `pydantic-settings` / `SQLAlchemy` / `alembic` / `pytest` / `ruff`** | `MIT` | **Installed (P0–P1A)** | Core backend, ORM & tooling |
+| **`uvicorn` / `httpx` / `reportlab`** | `BSD-3-Clause` (`reportlab`: dev-only) | **Installed (P0–P1A)** | Server, HTTP client & synthetic PDF gen |
+| **`pip-audit`** | `Apache-2.0` | **Installed (P0 dev)** | Supply-chain CVE auditing |
+| **`psycopg` / `psycopg-binary`** | `LGPL-3.0-only` | **Installed (P0)** | PostgreSQL v3 driver |
+| **`pdfplumber` / `python-docx`** | `MIT` | **Planned (if needed)** | Fallback table / DOCX support |
+| **`fastembed` / `qdrant-client` / `rank-bm25` / `groq` / `pytesseract`** | `Apache-2.0` | **Planned (P1B+)** | Embeddings, vector DB, LLM & post-V1 OCR |
 
-> **Repository License:** No final OSS `LICENSE` file is committed during P0; final license selection awaits ownership and full dependency review.
-
----
-
-## 3. Seven-Day Vertical-Slice Execution Plan
-
-1. **P0 (Foundation):** Private clean repo, FastAPI skeleton, `/health` & `/ready`, settings validation, redacting logging, tests, Dockerfile, Compose, GitHub Actions.
-2. **P1 (Core Digital PDF Vertical Slice):** Session auth + SQLAlchemy/Alembic + Qdrant + `pypdf`/`pdfplumber` digital PDF ingestion -> page-aware chunking -> `fastembed` (`BAAI/bge-small-en-v1.5`) -> dense baseline + BM25 + RRF -> token-budgeted prompt -> Groq provider -> citation validation & insufficient-evidence refusal.
-3. **P2 (Evaluation & Frontend):** 28-question synthetic golden dataset + 4-tier evaluation runner + Next.js App Router / TypeScript / Tailwind UI (Document Library, Chat, Citation Evidence Viewer).
-4. **P3 (Hardening, Post-V1 Extensions & Release Review):** Tesseract OCR / DOCX / Markdown / streaming / query rewriting as time permits, free-tier deployment verification, and full documentation.
+> **Repository License:** No final OSS `LICENSE` file is committed yet pending final ownership and dependency review.
 
 ---
 
-## 4. Planned RAG Evaluation Strategy
+## 5. Planned Evaluation Strategy (P2)
 
-- **Golden Corpus:** Synthetic-only corpus (28 curated questions across single-hop, tabular, multi-turn, unanswerable, and prompt-injection/isolation probes) with **held-out questions separated from chunking/retrieval tuning**.
-- **Four-Tier Separation:**
-  1. Deterministic unit tests (validation, chunking, RRF math, citation checks, redaction).
-  2. Mocked integration tests (FastAPI + SQLite + Qdrant `:memory:` + mocked LLM).
-  3. Offline retrieval benchmarks (`Recall@k`, `Precision@k`, `MRR@k`, retrieval latency) comparing **dense-only**, **BM25-only**, and **hybrid RRF** on identical evidence labels.
-  4. Opt-in live LLM evaluation (`--mode live`) with explicit request/token caps.
-- No historical academic metrics are carried forward or fabricated.
+- Retain the 28-question synthetic golden corpus with held-out tuning separation.
+- Separate deterministic unit tests, mocked integration tests, offline retrieval benchmarks (`Recall@k`, `Precision@k`, `MRR@k`, latency comparing dense-only, BM25-only, and hybrid RRF on identical evidence labels), and opt-in live LLM evaluation (`--mode live`).
+- Never reuse historical academic evaluation metrics or fabricate scores.

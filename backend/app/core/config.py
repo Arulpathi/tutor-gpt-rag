@@ -1,6 +1,7 @@
 """Application settings and validation."""
 
 import json
+import secrets
 from functools import lru_cache
 from typing import Annotated, Literal
 
@@ -8,6 +9,7 @@ from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _WEAK_SECRETS = {"", "changeme", "secret", "dev", "development", "test", "placeholder"}
+_PROCESS_DEV_SECRET = secrets.token_urlsafe(32)
 
 
 def normalize_database_url(url: str) -> str:
@@ -35,7 +37,7 @@ class Settings(BaseSettings):
 
     app_name: str = Field(default="TutorGPT", min_length=1, max_length=80)
     app_env: Literal["development", "test", "staging", "production"] = "development"
-    app_version: str = Field(default="0.1.0", min_length=1, max_length=32)
+    app_version: str = Field(default="0.2.0", min_length=1, max_length=32)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     host: str = Field(default="0.0.0.0", min_length=1)
     port: int = Field(default=8000, ge=1, le=65535)
@@ -44,34 +46,58 @@ class Settings(BaseSettings):
         default_factory=lambda: ["http://localhost:3000", "http://127.0.0.1:3000"]
     )
 
-    # Security and planned upload guardrails
+    # Security and upload guardrails
     session_secret: SecretStr | None = None
+    session_cookie_name: str = Field(default="tutorgpt_session", min_length=1, max_length=64)
+    session_csrf_cookie_name: str = Field(default="tutorgpt_csrf", min_length=1, max_length=64)
+    session_cookie_secure: bool = False
+    session_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
     session_ttl_seconds: int = Field(default=86400, ge=60, le=2_592_000)
+
+    session_create_rate_limit: int = Field(default=20, ge=1, le=1000)
+    upload_rate_limit: int = Field(default=10, ge=1, le=500)
+    rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
+
     max_upload_bytes: int = Field(default=10 * 1024 * 1024, gt=0, le=50 * 1024 * 1024)
+    max_multipart_overhead_bytes: int = Field(default=256 * 1024, gt=0, le=2 * 1024 * 1024)
+    max_documents_per_session: int = Field(default=5, ge=1, le=50)
+    max_session_storage_bytes: int = Field(default=25 * 1024 * 1024, gt=0, le=200 * 1024 * 1024)
     max_pdf_pages: int = Field(default=100, gt=0, le=500)
     max_image_pixels: int = Field(default=25_000_000, gt=0, le=100_000_000)
+    max_extracted_chars_per_doc: int = Field(default=500_000, gt=0, le=5_000_000)
+    max_chunks_per_doc: int = Field(default=600, gt=0, le=5_000)
+    chunk_target_tokens: int = Field(default=384, ge=32, le=480)
+    chunk_overlap_tokens: int = Field(default=64, ge=0, le=256)
     parser_timeout_seconds: int = Field(default=30, gt=0, le=300)
     max_concurrent_ingestions: int = Field(default=2, ge=1, le=16)
+    temp_upload_dir: str | None = None
 
     # Metadata persistence and readiness checks
     database_url: str = Field(default="sqlite:///./tutorgpt.db", min_length=1)
     db_connect_timeout_seconds: int = Field(default=3, ge=1, le=30)
     readiness_check_db: bool = False
 
-    # Vector store configuration (used in P1; never initialized on import)
+    # Vector store configuration (used in P1B; never initialized on import)
     qdrant_url: str = Field(default="http://localhost:6333", min_length=1)
     qdrant_api_key: SecretStr | None = None
     qdrant_collection: str = Field(default="tutorgpt_chunks", min_length=1)
     qdrant_timeout_seconds: float = Field(default=2.0, gt=0.1, le=30.0)
     readiness_check_qdrant: bool = False
 
-    # Embedding & LLM configuration (used in P1; never downloaded or called on import)
+    # Embedding & LLM configuration (used in P1B; never downloaded or called on import)
     embedding_model: str = Field(default="BAAI/bge-small-en-v1.5", min_length=1)
     llm_provider: Literal["groq"] = "groq"
     groq_api_key: SecretStr | None = None
     groq_model: str = Field(default="llama-3.1-8b-instant", min_length=1)
 
     demo_mode: bool = False
+
+    @property
+    def effective_session_secret(self) -> str:
+        """Return configured secret or process-local dev secret when non-production."""
+        if self.session_secret is not None:
+            return self.session_secret.get_secret_value()
+        return _PROCESS_DEV_SECRET
 
     @field_validator("allowed_origins", mode="before")
     @classmethod
@@ -96,7 +122,9 @@ class Settings(BaseSettings):
         return normalize_database_url(value)
 
     @model_validator(mode="after")
-    def _validate_production_invariants(self) -> "Settings":
+    def _validate_invariants(self) -> "Settings":
+        if self.chunk_overlap_tokens >= self.chunk_target_tokens:
+            raise ValueError("CHUNK_OVERLAP_TOKENS must be smaller than CHUNK_TARGET_TOKENS")
         if self.app_env == "production":
             secret_value = (
                 self.session_secret.get_secret_value().strip()
@@ -109,6 +137,8 @@ class Settings(BaseSettings):
                 )
             if "*" in self.allowed_origins:
                 raise ValueError("Wildcard '*' in ALLOWED_ORIGINS is disallowed in production")
+            if not self.session_cookie_secure:
+                raise ValueError("SESSION_COOKIE_SECURE must be true in production")
         return self
 
 
