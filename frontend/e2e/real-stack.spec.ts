@@ -182,22 +182,23 @@ test.describe("Real Full-Stack E2E (Next.js + FastAPI + PostgreSQL + Qdrant)", (
     await page.getByRole("button", { name: /Toggle documents and conversations menu/i }).click();
     await page.route("**/api/v1/sessions/current", async (route) => {
       if (route.request().method() === "DELETE") {
-        await page.unroute("**/api/v1/sessions/current");
-        return route.fulfill({
+        await route.fulfill({
           status: 500,
           contentType: "application/json",
           body: JSON.stringify({ error_code: "INTERNAL_ERROR", message: "Simulated server failure" }),
         });
+        return;
       }
-      return route.continue();
+      await route.continue();
     });
 
     await page.getByRole("button", { name: /Reset Session & Clear Data/i }).click();
-    await page.getByRole("button", { name: "Reset & Clear All" }).click();
-    await expect(page.getByText(/Failed to delete server session data/i)).toBeVisible();
+    await page.getByRole("button", { name: "Reset & Clear All", exact: true }).click();
+    await expect(page.getByText(/Failed to delete server session data/i)).toBeVisible({ timeout: 10_000 });
 
-    // Retry real DELETE -> returns to landing with confirmation notice
-    await page.getByRole("button", { name: "Reset & Clear All" }).click();
+    // Remove simulated 500 intercept and retry real DELETE -> returns to landing with confirmation notice
+    await page.unroute("**/api/v1/sessions/current");
+    await page.getByRole("button", { name: "Reset & Clear All", exact: true }).click();
     await expect(page.getByRole("heading", { name: /Grounded PDF Q&A/i })).toBeVisible({
       timeout: 15_000,
     });
