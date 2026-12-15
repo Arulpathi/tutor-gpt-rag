@@ -1,10 +1,11 @@
 # Project Progress — TutorGPT (`tutor-gpt-rag`)
 
-**Current Phase:** P2 Implemented (`feature/p2-professional-frontend`, Pending Review)  
+**Current Phase:** P2 Merged (`main`); Starting P3 Live Evaluation & Deployment Closure  
 **Merged P0 PR #1 (`main`):** [`9f601d6`](https://github.com/Arulpathi/tutor-gpt-rag/commit/9f601d6f96b191edcdcc7dfc377ac76ee68973ec) ([CI Run `49356403916`](https://github.com/Arulpathi/tutor-gpt-rag/actions/runs/49356403916))  
 **Merged P1A PR #2 (`main`):** [`3a12cda`](https://github.com/Arulpathi/tutor-gpt-rag/commit/3a12cdaf13bbaa698b9eba67097d07eb9eb56a9f) ([CI Run `49474497995`](https://github.com/Arulpathi/tutor-gpt-rag/actions/runs/49474497995))  
 **Merged P1B PR #3 (`main`):** [`5825d16`](https://github.com/Arulpathi/tutor-gpt-rag/commit/5825d162c66de4238042cffc011dacf6bfeb0760) ([CI Run `49483991323`](https://github.com/Arulpathi/tutor-gpt-rag/actions/runs/49483991323))  
 **Merged P1C PR #4 (`main`):** [`2e0a6d9`](https://github.com/Arulpathi/tutor-gpt-rag/commit/2e0a6d9581fc36bc2205b6b21f1cb736422ef0ae) ([CI Run `49491998341`](https://github.com/Arulpathi/tutor-gpt-rag/actions/runs/49491998341))  
+**Merged P2 PR #5 (`main`):** [`b987a63`](https://github.com/Arulpathi/tutor-gpt-rag/commit/b987a63320467f367ab2a4be8ef62bdb7c789536) ([PR #5 CI Run `49553271306`](https://github.com/Arulpathi/tutor-gpt-rag/actions/runs/49553271306))  
 **Original Repo Status:** `Arulpathi/TutorGPT` verified `PRIVATE` (`forkCount: 0`, `stargazerCount: 0`)
 
 ---
@@ -31,7 +32,7 @@
 
 ---
 
-## In Progress / Pending Review: P2 — Professional Frontend & Same-Origin Workspace (`feature/p2-professional-frontend`)
+## Completed Milestone: P2 — Professional Frontend & Same-Origin Workspace (Merged to `main`)
 
 - [x] **Typed Next.js 16 Frontend (`frontend/`):** Next.js `16.5.1` App Router, strict TypeScript (`schema.d.ts` generated from `frontend/openapi.json`), Tailwind CSS v4, light/dark color-scheme theme toggle (`useSyncExternalStore` + `<meta name="color-scheme">`), TanStack Query, Lucide icons, and accessible native `<dialog>` confirmation modals.
 - [x] **Hardened Same-Origin Proxy & Demo Initialization (`frontend/lib/proxy.ts`, `app/api/**`):** Allowlisted BFF routes (`/api/v1/[...path]`, `/api/health`, `/api/demo`) preserving production `Secure` + `HttpOnly` cookies (never trusting `X-Forwarded-Proto`; stripping `Secure` only when `ALLOW_INSECURE_LOCAL_COOKIES=true` on loopback hosts), streaming bounded request body readers (`4 KB` / `64 KB` / `10 MB + 256 KB` -> `413`), upstream deadlines (`504`), `Cache-Control: no-store`, SHA-256 synthetic demo document matching, CSRF checks on cookie-bearing sessions, process-local per-session concurrency coalescing, and bounded demo session creation rates.
@@ -46,6 +47,6 @@
 
 ## Remaining Blockers / Next Milestone (P3)
 
-- [ ] Execute opt-in live `GROQ_API_KEY` quality evaluation (`eval/run_generation_eval.py --mode live`) once a free-tier Groq credential is configured (`Not Measured` in P1C–P2).
-- [ ] ChatGPT PR #5 review and approval before selecting/executing P3 cloud deployment (`docs/DEPLOYMENT.md`).
+- [ ] Execute opt-in live `GROQ_API_KEY` quality evaluation (`eval/run_generation_eval.py --mode live`) once a free-tier Groq credential is configured (`Not Measured` — blocked on missing `GROQ_API_KEY`).
+- [ ] Complete free-first deployment architecture verification, production configuration packaging, backend resource measurement, and deployment/portfolio documentation on `feature/p3-live-evaluation-deployment-closure`.
 - [ ] Optional post-V1 OCR (`pytesseract`) and DOCX/Markdown ingestion.
