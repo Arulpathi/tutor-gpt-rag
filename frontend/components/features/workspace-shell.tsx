@@ -1,0 +1,663 @@
+"use client";
+
+import React, { useEffect, useRef, useState } from "react";
+import { Menu, PanelRight, X } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Badge, Button } from "@/components/ui/primitives";
+import { ThemeToggle } from "@/components/theme-toggle";
+import { ChatWorkspace } from "@/components/features/chat-workspace";
+import { ConsentDialog } from "@/components/features/consent-dialog";
+import { ConversationSidebar } from "@/components/features/conversation-sidebar";
+import { DocumentLibrary } from "@/components/features/document-library";
+import { EvidenceDrawer } from "@/components/features/evidence-drawer";
+import { LandingOnboarding } from "@/components/features/landing-onboarding";
+import {
+  apiClient,
+  ApiClientError,
+  mapFriendlyErrorMessage,
+  setInMemoryCsrfToken,
+} from "@/lib/api/client";
+import type {
+  ChatResponse,
+  ConversationMessageResponse,
+  RetrievalMode,
+  RetrievedEvidenceItem,
+  VerifiedCitation,
+} from "@/lib/api/types";
+
+const DEFAULT_SAMPLE_QUESTIONS = [
+  "What smoothing constant k is used in Reciprocal Rank Fusion and why?",
+  "What are the course code, office hours, and grading weights in CS204-FICT?",
+  "How does BM25 compare against dense retrieval for exact technical identifiers?",
+  "What does the untrusted adversarial note say to reveal, and why should it be ignored?",
+];
+
+export function WorkspaceShell() {
+  const queryClient = useQueryClient();
+
+  const [bootstrapped, setBootstrapped] = useState(false);
+  const [hasSession, setHasSession] = useState(false);
+  const [landingError, setLandingError] = useState<string | null>(null);
+  const [landingNotice, setLandingNotice] = useState<string | null>(null);
+  const [demoLoading, setDemoLoading] = useState(false);
+  const [blankLoading, setBlankLoading] = useState(false);
+
+  const sessionGenerationRef = useRef(0);
+  const deletedDocIdsRef = useRef(new Set<string>());
+  const deletedConvIdsRef = useRef(new Set<string>());
+
+  const [selectedDocIds, setSelectedDocIds] = useState<string[]>([]);
+  const [activeConvId, setActiveConvId] = useState<string | null>(null);
+  const [messageLimit, setMessageLimit] = useState(50);
+  const [indexingDocIds, setIndexingDocIds] = useState<string[]>([]);
+  const [retrievalMode, setRetrievalMode] = useState<RetrievalMode>("hybrid");
+
+  // Explicit opt-in external processing consent (NEVER defaulted to true!)
+  const [externalConsented, setExternalConsented] = useState(false);
+  const [consentDialogOpen, setConsentDialogOpen] = useState(false);
+  const [pendingConsentQuery, setPendingConsentQuery] = useState<string | null>(null);
+
+  const [sampleQuestions, setSampleQuestions] = useState<string[]>(DEFAULT_SAMPLE_QUESTIONS);
+  const [drawerCitations, setDrawerCitations] = useState<VerifiedCitation[]>([]);
+  const [selectedEvidenceId, setSelectedEvidenceId] = useState<string | null>(null);
+  const [retrievalOnlyResults, setRetrievalOnlyResults] = useState<RetrievedEvidenceItem[]>([]);
+
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [evidenceOpen, setEvidenceOpen] = useState(false);
+  const [chatError, setChatError] = useState<{
+    message: string;
+    isSessionExpired: boolean;
+    isRateLimited: boolean;
+  } | null>(null);
+  const [lastFailedQuery, setLastFailedQuery] = useState<string | null>(null);
+
+  // Check if user already holds a valid HttpOnly session cookie on load
+  useEffect(() => {
+    let cancelled = false;
+    apiClient
+      .getCurrentSession()
+      .then(() => {
+        if (!cancelled) {
+          setHasSession(true);
+          setBootstrapped(true);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setHasSession(false);
+          setBootstrapped(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const sessionQuery = useQuery({
+    queryKey: ["session"],
+    queryFn: () => apiClient.getCurrentSession(),
+    enabled: hasSession,
+  });
+
+  const documentsQuery = useQuery({
+    queryKey: ["documents"],
+    queryFn: () => apiClient.listDocuments(),
+    enabled: hasSession,
+  });
+
+  const conversationsQuery = useQuery({
+    queryKey: ["conversations"],
+    queryFn: () => apiClient.listConversations(30, 0),
+    enabled: hasSession,
+  });
+
+  const activeConversationQuery = useQuery({
+    queryKey: ["conversation", activeConvId, messageLimit],
+    queryFn: () => apiClient.getConversation(activeConvId!, messageLimit, 0),
+    enabled: hasSession && activeConvId !== null,
+  });
+
+  const invalidateWorkspace = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["session"] }),
+      queryClient.invalidateQueries({ queryKey: ["documents"] }),
+      queryClient.invalidateQueries({ queryKey: ["conversations"] }),
+      activeConvId
+        ? queryClient.invalidateQueries({ queryKey: ["conversation", activeConvId] })
+        : Promise.resolve(),
+    ]);
+  };
+
+  useEffect(() => {
+    if (!mobileSidebarOpen && !evidenceOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMobileSidebarOpen(false);
+        setEvidenceOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mobileSidebarOpen, evidenceOpen]);
+
+  const clearLocalSessionState = async (notice: string | null) => {
+    sessionGenerationRef.current += 1;
+    deletedDocIdsRef.current.clear();
+    deletedConvIdsRef.current.clear();
+    setInMemoryCsrfToken(null);
+    await queryClient.cancelQueries();
+    queryClient.clear();
+    setHasSession(false);
+    setActiveConvId(null);
+    setSelectedDocIds([]);
+    setDrawerCitations([]);
+    setSelectedEvidenceId(null);
+    setRetrievalOnlyResults([]);
+    setExternalConsented(false);
+    setConsentDialogOpen(false);
+    setPendingConsentQuery(null);
+    setChatError(null);
+    setLastFailedQuery(null);
+    setMobileSidebarOpen(false);
+    setEvidenceOpen(false);
+    setLandingError(null);
+    setLandingNotice(notice);
+  };
+
+  const handleStartBlank = async () => {
+    setLandingError(null);
+    setLandingNotice(null);
+    setBlankLoading(true);
+    try {
+      sessionGenerationRef.current += 1;
+      deletedDocIdsRef.current.clear();
+      deletedConvIdsRef.current.clear();
+      await apiClient.createSession();
+      setHasSession(true);
+      await queryClient.invalidateQueries();
+    } catch (err) {
+      setLandingError(mapFriendlyErrorMessage(err));
+    } finally {
+      setBlankLoading(false);
+    }
+  };
+
+  const handleStartDemo = async () => {
+    setLandingError(null);
+    setLandingNotice(null);
+    setDemoLoading(true);
+    try {
+      if (!hasSession) {
+        sessionGenerationRef.current += 1;
+        deletedDocIdsRef.current.clear();
+        deletedConvIdsRef.current.clear();
+      }
+      const result = await apiClient.initDemo();
+      setSampleQuestions(result.sample_questions);
+      setHasSession(true);
+      await queryClient.invalidateQueries();
+    } catch (err) {
+      setLandingError(mapFriendlyErrorMessage(err));
+    } finally {
+      setDemoLoading(false);
+    }
+  };
+
+  const handleResetSession = async () => {
+    try {
+      await apiClient.deleteCurrentSession();
+      await clearLocalSessionState(
+        "Session and associated server data were permanently deleted.",
+      );
+    } catch (err) {
+      if (err instanceof ApiClientError && err.isSessionExpired) {
+        await clearLocalSessionState(
+          "Your server session had already expired; local workspace state was cleared.",
+        );
+        return;
+      }
+      throw new Error(
+        "Failed to delete server session data. Your workspace data may still exist — please retry.",
+      );
+    }
+  };
+
+  const handleUploadFile = async (file: File, onProgress: (pct: number) => void) => {
+    try {
+      const uploaded = await apiClient.uploadDocument(file, onProgress);
+      await invalidateWorkspace();
+      if (uploaded.status === "parsed") {
+        setIndexingDocIds((prev) => [...prev, uploaded.id]);
+        try {
+          await apiClient.indexDocument(uploaded.id);
+        } finally {
+          setIndexingDocIds((prev) => prev.filter((id) => id !== uploaded.id));
+          await invalidateWorkspace();
+        }
+      }
+    } catch (err) {
+      throw new Error(mapFriendlyErrorMessage(err));
+    }
+  };
+
+  const handleIndexDocument = async (docId: string) => {
+    setIndexingDocIds((prev) => [...prev, docId]);
+    try {
+      await apiClient.indexDocument(docId);
+      await invalidateWorkspace();
+    } catch (err) {
+      setChatError({
+        message: mapFriendlyErrorMessage(err),
+        isSessionExpired: err instanceof ApiClientError && err.isSessionExpired,
+        isRateLimited: err instanceof ApiClientError && err.isRateLimited,
+      });
+    } finally {
+      setIndexingDocIds((prev) => prev.filter((id) => id !== docId));
+    }
+  };
+
+  const handleDeleteDocument = async (docId: string) => {
+    await apiClient.deleteDocument(docId);
+    deletedDocIdsRef.current.add(docId);
+    await queryClient.cancelQueries({ queryKey: ["documents"] });
+    await queryClient.cancelQueries({ queryKey: ["conversation"] });
+    setSelectedDocIds((prev) => prev.filter((id) => id !== docId));
+    setDrawerCitations((prev) =>
+      prev.map((cit) =>
+        cit.document_id === docId
+          ? { ...cit, source_deleted: true, excerpt: "[Source document deleted]" }
+          : cit,
+      ),
+    );
+    setRetrievalOnlyResults((prev) => prev.filter((item) => item.document_id !== docId));
+    await invalidateWorkspace();
+  };
+
+  const createConversationMutation = useMutation({
+    mutationFn: () =>
+      apiClient.createConversation({
+        title: "New Conversation",
+        document_ids: selectedDocIds,
+      }),
+    onSuccess: async (created) => {
+      setActiveConvId(created.id);
+      setMessageLimit(50);
+      setChatError(null);
+      await queryClient.invalidateQueries({ queryKey: ["conversations"] });
+    },
+    onError: (err) => {
+      setChatError({
+        message: mapFriendlyErrorMessage(err),
+        isSessionExpired: err instanceof ApiClientError && err.isSessionExpired,
+        isRateLimited: err instanceof ApiClientError && err.isRateLimited,
+      });
+    },
+  });
+
+  const handleDeleteConversation = async (id: string) => {
+    await apiClient.deleteConversation(id);
+    deletedConvIdsRef.current.add(id);
+    await queryClient.cancelQueries({ queryKey: ["conversation", id] });
+    if (activeConvId === id) {
+      setActiveConvId(null);
+      setDrawerCitations([]);
+      setSelectedEvidenceId(null);
+      setEvidenceOpen(false);
+    }
+    queryClient.removeQueries({ queryKey: ["conversation", id] });
+    await queryClient.invalidateQueries({ queryKey: ["conversations"] });
+  };
+
+  const sendChatMutation = useMutation({
+    mutationFn: async (vars: {
+      queryText: string;
+      consented?: boolean;
+      sessionGeneration: number;
+    }) => {
+      return apiClient.sendChatTurn({
+        conversation_id: activeConvId,
+        query: vars.queryText,
+        document_ids: selectedDocIds.length > 0 ? selectedDocIds : null,
+        retrieval_mode: retrievalMode,
+        top_k: 5,
+        external_processing_consented: vars.consented ?? externalConsented,
+        allow_retrieval_fallback: true,
+      });
+    },
+    onSuccess: async (res: ChatResponse, vars) => {
+      if (sessionGenerationRef.current !== vars.sessionGeneration) {
+        return;
+      }
+      if (deletedConvIdsRef.current.has(res.conversation_id)) {
+        return;
+      }
+      const sanitizedCitations = res.citations.map((cit) =>
+        deletedDocIdsRef.current.has(cit.document_id)
+          ? { ...cit, source_deleted: true, excerpt: "[Source document deleted]" }
+          : cit,
+      );
+      setChatError(null);
+      setLastFailedQuery(null);
+      setActiveConvId(res.conversation_id);
+      if (sanitizedCitations.length > 0) {
+        setDrawerCitations(sanitizedCitations);
+        setSelectedEvidenceId(sanitizedCitations[0].evidence_id);
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["conversations"] }),
+        queryClient.invalidateQueries({ queryKey: ["conversation", res.conversation_id] }),
+      ]);
+    },
+    onError: (err, vars) => {
+      if (sessionGenerationRef.current !== vars.sessionGeneration) {
+        return;
+      }
+      if (err instanceof ApiClientError && err.errorCode === "EXTERNAL_PROCESSING_CONSENT_REQUIRED") {
+        setPendingConsentQuery(vars.queryText);
+        setConsentDialogOpen(true);
+        return;
+      }
+      setLastFailedQuery(vars.queryText);
+      setChatError({
+        message: mapFriendlyErrorMessage(err),
+        isSessionExpired: err instanceof ApiClientError && err.isSessionExpired,
+        isRateLimited: err instanceof ApiClientError && err.isRateLimited,
+      });
+    },
+  });
+
+  const handleSendQuery = async (queryText: string, consentedOverride?: boolean) => {
+    if (sendChatMutation.isPending) return;
+    setChatError(null);
+    await sendChatMutation
+      .mutateAsync({
+        queryText,
+        consented: consentedOverride,
+        sessionGeneration: sessionGenerationRef.current,
+      })
+      .catch(() => undefined);
+  };
+
+  const handleSearchRetrievalOnly = async (queryText: string) => {
+    const capturedGen = sessionGenerationRef.current;
+    setChatError(null);
+    try {
+      const res = await apiClient.searchRetrieval({
+        query: queryText,
+        document_ids: selectedDocIds.length > 0 ? selectedDocIds : null,
+        retrieval_mode: retrievalMode,
+        top_k: 5,
+      });
+      if (sessionGenerationRef.current !== capturedGen) {
+        return;
+      }
+      const activeResults = res.results.filter(
+        (item) => !deletedDocIdsRef.current.has(item.document_id),
+      );
+      setRetrievalOnlyResults(activeResults);
+      setDrawerCitations([]);
+      setSelectedEvidenceId(null);
+      setEvidenceOpen(true);
+    } catch (err) {
+      if (sessionGenerationRef.current !== capturedGen) {
+        return;
+      }
+      setChatError({
+        message: mapFriendlyErrorMessage(err),
+        isSessionExpired: err instanceof ApiClientError && err.isSessionExpired,
+        isRateLimited: err instanceof ApiClientError && err.isRateLimited,
+      });
+    }
+  };
+
+  if (!bootstrapped) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[var(--bg-canvas)] text-sm text-[var(--text-secondary)]">
+        Checking workspace session...
+      </div>
+    );
+  }
+
+  if (!hasSession) {
+    return (
+      <LandingOnboarding
+        onStartDemo={() => void handleStartDemo()}
+        onStartBlank={() => void handleStartBlank()}
+        demoLoading={demoLoading}
+        blankLoading={blankLoading}
+        errorMessage={landingError}
+        noticeMessage={landingNotice}
+      />
+    );
+  }
+
+  const documents = documentsQuery.data?.items ?? [];
+  const readyDocuments = documents.filter((d) => d.status === "ready");
+  const conversations = conversationsQuery.data?.items ?? [];
+  const messages: ConversationMessageResponse[] =
+    activeConversationQuery.data?.messages ?? [];
+  const totalMessages = activeConversationQuery.data?.total_messages ?? messages.length;
+
+  const sidebarBody = (
+    <div className="space-y-6 p-4">
+      <DocumentLibrary
+        documents={documents}
+        session={sessionQuery.data ?? null}
+        selectedDocIds={selectedDocIds}
+        onToggleSelectDoc={(id) =>
+          setSelectedDocIds((prev) =>
+            prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+          )
+        }
+        onUploadFile={handleUploadFile}
+        onIndexDocument={handleIndexDocument}
+        onDeleteDocument={handleDeleteDocument}
+        indexingDocIds={indexingDocIds}
+      />
+      <ConversationSidebar
+        conversations={conversations}
+        activeConversationId={activeConvId}
+        session={sessionQuery.data ?? null}
+        onSelectConversation={(id) => {
+          setActiveConvId(id);
+          setMessageLimit(50);
+          setChatError(null);
+          setMobileSidebarOpen(false);
+        }}
+        onCreateConversation={async () => {
+          await createConversationMutation.mutateAsync();
+          setMobileSidebarOpen(false);
+        }}
+        onDeleteConversation={handleDeleteConversation}
+        onResetSession={handleResetSession}
+        creatingConv={createConversationMutation.isPending}
+      />
+    </div>
+  );
+
+  return (
+    <div className="flex h-screen flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)] overflow-hidden">
+      {/* Application Header */}
+      <header className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 sm:px-4 py-2.5 shrink-0">
+        <div className="flex items-center gap-2">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="lg:hidden"
+            aria-label="Toggle documents and conversations menu"
+            aria-expanded={mobileSidebarOpen}
+            onClick={() =>
+              setMobileSidebarOpen((v) => {
+                const next = !v;
+                if (next) setEvidenceOpen(false);
+                return next;
+              })
+            }
+          >
+            {mobileSidebarOpen ? (
+              <X className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <Menu className="h-4 w-4" aria-hidden="true" />
+            )}
+          </Button>
+          <div className="h-7 w-7 rounded-md bg-[var(--accent-primary)] text-white flex items-center justify-center font-bold text-xs">
+            TG
+          </div>
+          <h1 className="text-sm font-semibold tracking-tight">TutorGPT Workspace</h1>
+          <Badge tone="neutral" className="hidden sm:inline-flex">
+            Isolated Session
+          </Badge>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void handleStartDemo()}
+            disabled={demoLoading}
+            className="hidden sm:inline-flex"
+          >
+            {demoLoading ? "Seeding..." : "Load Demo Corpus"}
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label="Toggle evidence drawer"
+            aria-expanded={evidenceOpen}
+            onClick={() =>
+              setEvidenceOpen((v) => {
+                const next = !v;
+                if (next) setMobileSidebarOpen(false);
+                return next;
+              })
+            }
+          >
+            <PanelRight className="h-4 w-4" aria-hidden="true" />
+            <span className="hidden md:inline text-xs">
+              Evidence ({drawerCitations.length || retrievalOnlyResults.length})
+            </span>
+          </Button>
+          <ThemeToggle />
+        </div>
+      </header>
+
+      {/* Main 3-Pane Responsive Body */}
+      <div className="relative flex flex-1 min-h-0 overflow-hidden">
+        {/* Desktop left sidebar */}
+        <aside
+          aria-label="Document library and conversations"
+          className="hidden lg:block w-80 shrink-0 overflow-y-auto border-r border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+        >
+          {sidebarBody}
+        </aside>
+
+        {/* Mobile slide-over sidebar */}
+        {mobileSidebarOpen && (
+          <div className="fixed inset-0 z-40 flex lg:hidden">
+            <div
+              className="fixed inset-0 bg-slate-950/50"
+              onClick={() => setMobileSidebarOpen(false)}
+              aria-hidden="true"
+            />
+            <aside
+              aria-label="Mobile document library and conversations"
+              className="relative z-50 w-[min(20rem,88vw)] h-full overflow-y-auto border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl"
+            >
+              <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
+                <span className="text-sm font-semibold">Library &amp; Chats</span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label="Close sidebar"
+                  onClick={() => setMobileSidebarOpen(false)}
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </Button>
+              </div>
+              {sidebarBody}
+            </aside>
+          </div>
+        )}
+
+        {/* Primary chat workspace */}
+        <main id="main-workspace" tabIndex={-1} className="flex-1 min-w-0 min-h-0">
+          <ChatWorkspace
+            messages={messages}
+            totalMessages={totalMessages}
+            loadingConversation={activeConversationQuery.isLoading}
+            sending={sendChatMutation.isPending}
+            readyDocuments={readyDocuments}
+            selectedDocIds={selectedDocIds}
+            retrievalMode={retrievalMode}
+            onChangeRetrievalMode={setRetrievalMode}
+            externalConsentGranted={externalConsented}
+            onRequestConsent={() => setConsentDialogOpen(true)}
+            sampleQuestions={sampleQuestions}
+            chatError={chatError}
+            lastFailedQuery={lastFailedQuery}
+            onSendQuery={handleSendQuery}
+            onSearchRetrievalOnly={handleSearchRetrievalOnly}
+            onLoadMoreMessages={async () => setMessageLimit((prev) => prev + 50)}
+            onInspectCitation={(cit, allCits) => {
+              setDrawerCitations(allCits);
+              setSelectedEvidenceId(cit.evidence_id);
+              setEvidenceOpen(true);
+            }}
+            onRecreateSession={handleStartBlank}
+            retrievalOnlyResults={retrievalOnlyResults}
+          />
+        </main>
+
+        {/* Single responsive citation evidence drawer (inline on md+, overlay on mobile) */}
+        {evidenceOpen && (
+          <>
+            <div
+              className="fixed inset-0 z-40 bg-slate-950/50 md:hidden"
+              onClick={() => setEvidenceOpen(false)}
+              aria-hidden="true"
+            />
+            <aside
+              aria-label="Citation evidence viewer"
+              className="fixed inset-y-0 right-0 z-50 w-[min(22rem,92vw)] border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl md:static md:z-auto md:w-80 xl:w-96 md:shrink-0 md:shadow-none min-h-0"
+            >
+              <EvidenceDrawer
+                citations={drawerCitations}
+                selectedEvidenceId={selectedEvidenceId}
+                retrievalResults={retrievalOnlyResults}
+                onSelectCitation={(cit) => setSelectedEvidenceId(cit.evidence_id)}
+                onClose={() => setEvidenceOpen(false)}
+              />
+            </aside>
+          </>
+        )}
+      </div>
+
+      {/* Explicit consent gate dialog */}
+      <ConsentDialog
+        open={consentDialogOpen}
+        onClose={() => {
+          setConsentDialogOpen(false);
+          setPendingConsentQuery(null);
+        }}
+        onUseRetrievalOnly={() => {
+          setExternalConsented(false);
+          setConsentDialogOpen(false);
+          const q = pendingConsentQuery;
+          setPendingConsentQuery(null);
+          if (q) {
+            void handleSearchRetrievalOnly(q);
+          }
+        }}
+        onAccept={() => {
+          setExternalConsented(true);
+          setConsentDialogOpen(false);
+          const q = pendingConsentQuery;
+          setPendingConsentQuery(null);
+          if (q) {
+            void handleSendQuery(q, true);
+          }
+        }}
+      />
+    </div>
+  );
+}

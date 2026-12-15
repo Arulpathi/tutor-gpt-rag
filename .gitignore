@@ -27,10 +27,14 @@ models/
 *.sqlite
 *.sqlite3
 
-# Frontend (planned P2)
+# Frontend
 frontend/node_modules/
 frontend/.next/
 frontend/out/
+frontend/test-results/
+frontend/playwright-report/
+frontend/coverage/
+frontend/.env*
 
 # OS & Editors
 .DS_Store

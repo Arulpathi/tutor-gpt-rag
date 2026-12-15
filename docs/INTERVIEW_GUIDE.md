@@ -40,4 +40,11 @@ Concise architectural explanations, failure modes, and measured tradeoffs for AI
 ## 5. Production Reliability, Quotas & Data Lifecycle
 
 - **Zero-Refund Outbound Accounting:** Both logical session turn caps (`20`) and server-wide outbound attempt caps (`120`) decrement **before** every Groq HTTP request—including transient `429`/`503` retries and JSON repair attempts—preventing runaway loops from exhausting free-tier quotas.
-- **Explicit Privacy & Deleted Document Scrubbing:** Groq transmission requires explicit `external_processing_consented=true`. When a user deletes a document (`DELETE /api/v1/documents/{id}`), TutorGPT both enqueues Qdrant deletion and synchronously scrubs historical `citations_json` excerpts (`[Source document deleted]`, `source_deleted=true`) so deleted files do not remain embedded inside stored conversation records.
+- **Explicit Privacy & Deleted Document Scrubbing:** Groq transmission requires explicit `external_processing_consented=true`. When a user deletes a document (`DELETE /api/v1/documents/{id}`), TutorGPT both enqueues Qdrant deletion and conservatively redacts the entire affected assistant response (`SOURCE_DELETED_REDACTED`) and excludes redacted turns from future generation prompts.
+
+---
+
+## 6. Same-Origin Next.js BFF Proxy & Why Not Client-Side CORS + `localStorage`?
+
+- **Why a Same-Origin Next.js Proxy (`frontend/app/api/v1/[...path]`):** Storing bearer tokens in `localStorage` exposes session credentials to any XSS vector, while cross-origin SPA requests trigger third-party cookie blocking and force looser CORS rules. Routing `/api/v1/*` through server Route Handlers on the same Next.js origin keeps backend cookies first-party (`HttpOnly`, `SameSite=Lax`, `Secure` on HTTPS) and keeps `GROQ_API_KEY`, `DATABASE_URL`, and `BACKEND_INTERNAL_URL` invisible to client bundles (`NEXT_PUBLIC_*` free).
+- **Honest Proxy Guardrails:** The proxy strictly allowlists path shapes (`isAllowedApiPath` with UUID checks) rather than acting as a wildcard HTTP forwarder (eliminating SSRF), and forwards `Set-Cookie` headers cleanly while checking `isHttpsRequest` so local `127.0.0.1` HTTP works without weakening production HTTPS `Secure` flags.

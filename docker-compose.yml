@@ -42,14 +42,42 @@ services:
       QDRANT_TIMEOUT_SECONDS: 2.0
       READINESS_CHECK_DB: "true"
       READINESS_CHECK_QDRANT: "true"
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-fastembed}
+      LLM_PROVIDER: ${LLM_PROVIDER:-fake}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      ALLOWED_ORIGINS: '["http://127.0.0.1:3000","http://localhost:3000"]'
+      SESSION_COOKIE_SECURE: "false"
+    volumes:
+      - model_cache:/app/.cache
     ports:
       - "127.0.0.1:${BACKEND_HOST_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=2)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
     depends_on:
       postgres:
         condition: service_healthy
       qdrant:
         condition: service_healthy
 
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    environment:
+      NODE_ENV: production
+      BACKEND_INTERNAL_URL: http://backend:8000
+      DEMO_CORPUS_DIR: /app/samples
+      ALLOW_INSECURE_LOCAL_COOKIES: "true"
+    ports:
+      - "127.0.0.1:${FRONTEND_HOST_PORT:-3000}:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+
 volumes:
   postgres_data:
   qdrant_data:
+  model_cache:

@@ -61,3 +61,11 @@ Machine-readable outputs: [`eval/results/p1c_deterministic_all.json`](../eval/re
 $env:GROQ_API_KEY = "gsk_..."
 python -m eval.run_generation_eval --mode live --embedding-provider fastembed --max-requests 40 --output-json eval/results/p1c_live_groq.json
 ```
+
+---
+
+## Part III — P2 Frontend & Full-Stack Browser Verification
+
+- **Unit & Component Tests (`frontend/__tests__/*.test.*`):** `5` Vitest + React Testing Library files (`9` tests) verify proxy allowlisting, in-memory CSRF storage (zero `localStorage` credential persistence), `OCR_REQUIRED`/rate-limit/session-expiry mapping, consent opt-in invariants, document lifecycle states, `react-markdown` XSS/URL sanitization, and confirmation dialogs.
+- **Mocked UI Browser E2E (`frontend/e2e/mocked-workspace.spec.ts`):** `1` Playwright Chromium suite verifies landing onboarding, synthetic demo, PDF upload + indexing, explicit consent gating, multi-turn chat, citation evidence drawer, retrieval-only fallback display, document deletion redaction, session reset, and zero horizontal overflow across `1440px`, `768px`, and `390px`.
+- **Real Full-Stack Compose E2E (`frontend/e2e/real-stack.spec.ts`):** Executed against live `frontend` + `backend` + `FastEmbed` (`BAAI/bge-small-en-v1.5`) + `PostgreSQL 16` + `Qdrant v1.13.4` (`1` passed in `22.1s`), validating `/api/demo` ingestion, hybrid search, citation drawer provenance, mobile layout, and real PostgreSQL redaction on deletion.

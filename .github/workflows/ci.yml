@@ -105,3 +105,127 @@ jobs:
           done
           docker logs tutorgpt-smoke
           exit 1
+
+  frontend-lint-test-build:
+    name: Frontend Lint, Unit Tests, Build & Mocked E2E
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck & ESLint
+        run: |
+          npm run typecheck
+          npm run lint
+
+      - name: Run Vitest unit tests
+        run: npm test
+
+      - name: Audit production npm dependencies
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Production Next.js build
+        run: npm run build
+
+      - name: Install Playwright Chromium & run mocked UI E2E
+        run: |
+          npx playwright install --with-deps chromium
+          npx playwright test e2e/mocked-workspace.spec.ts
+
+  fullstack-real-e2e:
+    name: Real Full-Stack Browser E2E (Next.js + FastAPI + PG16 + Qdrant)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: tutorgpt
+          POSTGRES_PASSWORD: tutorgpt_ci_password
+          POSTGRES_DB: tutorgpt_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      qdrant:
+        image: qdrant/qdrant:v1.13.4
+        ports:
+          - 6333:6333
+        options: >-
+          --health-cmd "bash -c 'exec 3<>/dev/tcp/127.0.0.1/6333 && printf \"GET /readyz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n\" >&3 && grep -q \"200 OK\" <&3'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install backend & frontend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          cd frontend && npm ci && npx playwright install --with-deps chromium
+
+      - name: Run migrations, launch FastAPI + Next.js, and execute real E2E
+        env:
+          APP_ENV: test
+          DATABASE_URL: postgresql+psycopg://tutorgpt:tutorgpt_ci_password@127.0.0.1:5432/tutorgpt_e2e
+          QDRANT_MODE: remote
+          QDRANT_URL: http://127.0.0.1:6333
+          EMBEDDING_PROVIDER: fake
+          LLM_PROVIDER: fake
+          READINESS_CHECK_DB: "true"
+          READINESS_CHECK_QDRANT: "true"
+          ALLOWED_ORIGINS: '["http://127.0.0.1:3000","http://localhost:3000"]'
+          SESSION_COOKIE_SECURE: "false"
+          ALLOW_INSECURE_LOCAL_COOKIES: "true"
+          BACKEND_INTERNAL_URL: http://127.0.0.1:8000
+          DEMO_CORPUS_DIR: ${{ github.workspace }}/data/samples
+          RUN_REAL_E2E: "1"
+          PLAYWRIGHT_SKIP_WEBSERVER: "1"
+          PLAYWRIGHT_BASE_URL: http://127.0.0.1:3000
+        run: |
+          alembic upgrade head
+          uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --no-access-log &
+          BACKEND_PID=$!
+          cd frontend
+          npm run build
+          npm run start -- -p 3000 -H 127.0.0.1 &
+          FRONTEND_PID=$!
+          trap "kill $BACKEND_PID $FRONTEND_PID || true" EXIT
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:3000/api/health; then
+              echo ""
+              break
+            fi
+            sleep 1
+          done
+          npx playwright test e2e/real-stack.spec.ts

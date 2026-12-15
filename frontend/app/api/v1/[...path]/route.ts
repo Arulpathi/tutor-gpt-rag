@@ -1,0 +1,141 @@
+import { NextRequest, NextResponse } from "next/server";
+import {
+  BodyTooLargeError,
+  createUpstreamSignal,
+  forwardSetCookieHeaders,
+  getBackendBaseUrl,
+  isAllowedApiPath,
+  isLocalInsecureCookieAllowed,
+  MAX_RESPONSE_PROXY_BYTES,
+  readBoundedRequestBody,
+  resolveRequestBodyLimit,
+  resolveUpstreamTimeoutMs,
+} from "@/lib/proxy";
+
+export const dynamic = "force-dynamic";
+
+function jsonError(status: number, errorCode: string, message: string): NextResponse {
+  return NextResponse.json(
+    { error_code: errorCode, message },
+    { status, headers: { "Cache-Control": "no-store" } },
+  );
+}
+
+async function proxyRequest(
+  request: NextRequest,
+  context: { params: Promise<{ path: string[] }> },
+): Promise<NextResponse> {
+  const { path } = await context.params;
+  if (!isAllowedApiPath(path)) {
+    return jsonError(404, "NOT_FOUND", "Unsupported API endpoint.");
+  }
+
+  const maxBodyBytes = resolveRequestBodyLimit(request.method, path);
+  let bodyBytes: Uint8Array | undefined;
+  try {
+    bodyBytes = await readBoundedRequestBody(request, maxBodyBytes);
+  } catch (err) {
+    if (err instanceof BodyTooLargeError) {
+      return jsonError(
+        413,
+        "PAYLOAD_TOO_LARGE",
+        `Request exceeds maximum allowed size (${err.limitBytes} bytes).`,
+      );
+    }
+    return jsonError(400, "BAD_REQUEST", "Unable to read request body.");
+  }
+
+  const backendBase = getBackendBaseUrl();
+  const targetUrl = new URL(`/api/v1/${path.join("/")}`, backendBase);
+  targetUrl.search = request.nextUrl.search;
+
+  const headers = new Headers();
+  const cookieHeader = request.headers.get("cookie");
+  if (cookieHeader) headers.set("cookie", cookieHeader);
+
+  const csrfToken = request.headers.get("x-csrf-token");
+  if (csrfToken) headers.set("x-csrf-token", csrfToken);
+
+  const contentType = request.headers.get("content-type");
+  if (contentType) headers.set("content-type", contentType);
+
+  const origin = request.headers.get("origin") ?? request.nextUrl.origin;
+  if (origin) headers.set("origin", origin);
+  headers.set("sec-fetch-site", "same-origin");
+
+  const timeoutMs = resolveUpstreamTimeoutMs(request.method, path);
+  const combinedSignal = createUpstreamSignal(request.signal, timeoutMs);
+
+  try {
+    const upstream = await fetch(targetUrl, {
+      method: request.method,
+      headers,
+      body: bodyBytes ? Buffer.from(bodyBytes) : undefined,
+      redirect: "manual",
+      cache: "no-store",
+      signal: combinedSignal,
+    });
+
+    const declaredUpstreamBytes = Number.parseInt(
+      upstream.headers.get("content-length") || "",
+      10,
+    );
+    if (
+      Number.isFinite(declaredUpstreamBytes) &&
+      declaredUpstreamBytes > MAX_RESPONSE_PROXY_BYTES
+    ) {
+      return jsonError(502, "UPSTREAM_RESPONSE_TOO_LARGE", "Upstream response exceeded size limit.");
+    }
+
+    const payload = await upstream.arrayBuffer();
+    if (payload.byteLength > MAX_RESPONSE_PROXY_BYTES) {
+      return jsonError(502, "UPSTREAM_RESPONSE_TOO_LARGE", "Upstream response exceeded size limit.");
+    }
+
+    const resHeaders = new Headers();
+    resHeaders.set("cache-control", "no-store");
+    const upstreamContentType = upstream.headers.get("content-type");
+    if (upstreamContentType) resHeaders.set("content-type", upstreamContentType);
+    const requestId = upstream.headers.get("x-request-id");
+    if (requestId) resHeaders.set("x-request-id", requestId);
+    const retryAfter = upstream.headers.get("retry-after");
+    if (retryAfter) resHeaders.set("retry-after", retryAfter);
+
+    forwardSetCookieHeaders(
+      upstream.headers,
+      resHeaders,
+      isLocalInsecureCookieAllowed(request.nextUrl.hostname),
+    );
+
+    return new NextResponse(payload, {
+      status: upstream.status,
+      headers: resHeaders,
+    });
+  } catch (err) {
+    if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) {
+      return jsonError(504, "UPSTREAM_TIMEOUT", "The backend service timed out before responding.");
+    }
+    return jsonError(502, "UPSTREAM_UNAVAILABLE", "Unable to reach the TutorGPT API service.");
+  }
+}
+
+export async function GET(
+  request: NextRequest,
+  context: { params: Promise<{ path: string[] }> },
+) {
+  return proxyRequest(request, context);
+}
+
+export async function POST(
+  request: NextRequest,
+  context: { params: Promise<{ path: string[] }> },
+) {
+  return proxyRequest(request, context);
+}
+
+export async function DELETE(
+  request: NextRequest,
+  context: { params: Promise<{ path: string[] }> },
+) {
+  return proxyRequest(request, context);
+}

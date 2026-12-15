@@ -1,0 +1,344 @@
+import type {
+  ApiErrorEnvelope,
+  ChatRequest,
+  ChatResponse,
+  ConversationCreateRequest,
+  ConversationDeleteResponse,
+  ConversationDetailResponse,
+  ConversationListResponse,
+  ConversationSummaryResponse,
+  DemoInitResponse,
+  DocumentChunkListResponse,
+  DocumentDeleteResponse,
+  DocumentListResponse,
+  DocumentResponse,
+  ReadinessResponse,
+  RetrievalSearchRequest,
+  RetrievalSearchResponse,
+  SessionDeleteResponse,
+  SessionResponse,
+} from "./types";
+
+export class ApiClientError extends Error {
+  readonly status: number;
+  readonly errorCode: string;
+  readonly requestId: string | null;
+  readonly retryAfterSeconds: number | null;
+
+  constructor(
+    message: string,
+    options: {
+      status: number;
+      errorCode?: string;
+      requestId?: string | null;
+      retryAfterSeconds?: number | null;
+    },
+  ) {
+    super(message);
+    this.name = "ApiClientError";
+    this.status = options.status;
+    this.errorCode = options.errorCode ?? "UNKNOWN_ERROR";
+    this.requestId = options.requestId ?? null;
+    this.retryAfterSeconds = options.retryAfterSeconds ?? null;
+  }
+
+  get isSessionExpired(): boolean {
+    return this.status === 401 || this.errorCode === "UNAUTHORIZED";
+  }
+
+  get isRateLimited(): boolean {
+    return (
+      this.status === 429 ||
+      this.errorCode === "RATE_LIMIT_EXCEEDED" ||
+      this.errorCode === "LLM_PROVIDER_RATE_LIMITED"
+    );
+  }
+}
+
+export function mapFriendlyErrorMessage(err: unknown): string {
+  if (!(err instanceof ApiClientError)) {
+    return err instanceof Error ? err.message : "An unexpected network error occurred.";
+  }
+
+  switch (err.errorCode) {
+    case "OCR_REQUIRED":
+      return "This PDF appears scanned or image-only. Digital selectable-text PDFs are required (OCR is planned post-V1).";
+    case "PDF_ENCRYPTED":
+      return "Password-protected or encrypted PDFs are not supported.";
+    case "UNSUPPORTED_MEDIA_TYPE":
+      return "Only valid PDF files (.pdf with %PDF header) are accepted.";
+    case "PAYLOAD_TOO_LARGE":
+      return "File exceeds the 10 MB upload size limit.";
+    case "STORAGE_QUOTA_EXCEEDED":
+    case "DOCUMENT_QUOTA_EXCEEDED":
+      return "Session limit reached (5 active documents or 25 MB max). Delete an existing document first.";
+    case "CONVERSATION_QUOTA_EXCEEDED":
+      return "Maximum conversation limit reached for this session. Delete an old conversation to create a new one.";
+    case "CONVERSATION_MESSAGE_LIMIT_REACHED":
+      return "This conversation reached its message limit. Start a new conversation to continue.";
+    case "CONVERSATION_TURN_IN_PROGRESS":
+      return "Please wait for the current answer to finish before sending another question.";
+    case "EXTERNAL_PROCESSING_CONSENT_REQUIRED":
+      return "Explicit confirmation is required before sending document excerpts to the external Groq LLM.";
+    case "SOURCE_DELETED_DURING_GENERATION":
+      return "A selected source document was deleted before answer generation completed.";
+    case "UNAUTHORIZED":
+      return "Your anonymous workspace session expired or was cleared. Start a new session to continue.";
+    case "RATE_LIMIT_EXCEEDED":
+    case "LLM_PROVIDER_RATE_LIMITED":
+      return err.retryAfterSeconds
+        ? `Rate limit reached. Try again in ${err.retryAfterSeconds}s.`
+        : "Rate limit reached. Please wait briefly before retrying.";
+    default:
+      return err.message;
+  }
+}
+
+// Strict in-memory CSRF holder (paired with HttpOnly session cookie; never saved in localStorage)
+let inMemoryCsrfToken: string | null = null;
+
+export function setInMemoryCsrfToken(token: string | null): void {
+  inMemoryCsrfToken = token;
+}
+
+export function getInMemoryCsrfToken(): string | null {
+  return inMemoryCsrfToken;
+}
+
+async function parseErrorResponse(res: Response): Promise<ApiClientError> {
+  const retryAfterHeader = res.headers.get("retry-after");
+  const retryAfter = retryAfterHeader ? Number.parseInt(retryAfterHeader, 10) : null;
+  let envelope: ApiErrorEnvelope = {};
+  try {
+    envelope = (await res.json()) as ApiErrorEnvelope;
+  } catch {
+    envelope = {};
+  }
+  return new ApiClientError(
+    envelope.message || `Request failed with status ${res.status}.`,
+    {
+      status: res.status,
+      errorCode: envelope.error_code || (res.status === 401 ? "UNAUTHORIZED" : "HTTP_ERROR"),
+      requestId: envelope.request_id || res.headers.get("x-request-id"),
+      retryAfterSeconds: Number.isFinite(retryAfter) ? retryAfter : null,
+    },
+  );
+}
+
+async function requestJson<T>(
+  path: string,
+  options: RequestInit & { requireCsrf?: boolean } = {},
+): Promise<T> {
+  const { requireCsrf = false, headers: customHeaders, ...rest } = options;
+  const headers = new Headers(customHeaders);
+  if (requireCsrf && inMemoryCsrfToken) {
+    headers.set("x-csrf-token", inMemoryCsrfToken);
+  }
+  if (rest.body && typeof rest.body === "string" && !headers.has("content-type")) {
+    headers.set("content-type", "application/json");
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      ...rest,
+      headers,
+      credentials: "same-origin",
+    });
+  } catch {
+    throw new ApiClientError("Network request failed. Check that the service is running.", {
+      status: 0,
+      errorCode: "NETWORK_ERROR",
+    });
+  }
+
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  return (await res.json()) as T;
+}
+
+export const apiClient = {
+  async getReadiness(): Promise<ReadinessResponse> {
+    return requestJson<ReadinessResponse>("/api/health", { method: "GET" });
+  },
+
+  async createSession(): Promise<SessionResponse> {
+    const data = await requestJson<SessionResponse>("/api/v1/sessions", { method: "POST" });
+    setInMemoryCsrfToken(data.csrf_token);
+    return data;
+  },
+
+  async getCurrentSession(): Promise<SessionResponse> {
+    const data = await requestJson<SessionResponse>("/api/v1/sessions/current", { method: "GET" });
+    setInMemoryCsrfToken(data.csrf_token);
+    return data;
+  },
+
+  async deleteCurrentSession(): Promise<SessionDeleteResponse> {
+    const data = await requestJson<SessionDeleteResponse>("/api/v1/sessions/current", {
+      method: "DELETE",
+      requireCsrf: true,
+    });
+    setInMemoryCsrfToken(null);
+    return data;
+  },
+
+  async initDemo(): Promise<DemoInitResponse> {
+    const data = await requestJson<DemoInitResponse>("/api/demo", {
+      method: "POST",
+      requireCsrf: Boolean(inMemoryCsrfToken),
+    });
+    if (data.session?.csrf_token) {
+      setInMemoryCsrfToken(data.session.csrf_token);
+    }
+    return data;
+  },
+
+  async listDocuments(): Promise<DocumentListResponse> {
+    return requestJson<DocumentListResponse>("/api/v1/documents", { method: "GET" });
+  },
+
+  uploadDocument(
+    file: File,
+    onProgress?: (percent: number) => void,
+  ): Promise<DocumentResponse> {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", "/api/v1/documents");
+      xhr.withCredentials = true;
+      if (inMemoryCsrfToken) {
+        xhr.setRequestHeader("x-csrf-token", inMemoryCsrfToken);
+      }
+
+      if (xhr.upload && onProgress) {
+        xhr.upload.addEventListener("progress", (evt) => {
+          if (evt.lengthComputable && evt.total > 0) {
+            onProgress(Math.min(100, Math.round((evt.loaded / evt.total) * 100)));
+          }
+        });
+      }
+
+      xhr.addEventListener("load", () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          try {
+            resolve(JSON.parse(xhr.responseText) as DocumentResponse);
+          } catch {
+            reject(
+              new ApiClientError("Server returned unreadable upload JSON.", {
+                status: xhr.status,
+                errorCode: "INVALID_RESPONSE",
+              }),
+            );
+          }
+          return;
+        }
+        let envelope: ApiErrorEnvelope = {};
+        try {
+          envelope = JSON.parse(xhr.responseText) as ApiErrorEnvelope;
+        } catch {
+          envelope = {};
+        }
+        reject(
+          new ApiClientError(
+            envelope.message || `Upload failed with status ${xhr.status}.`,
+            {
+              status: xhr.status,
+              errorCode: envelope.error_code || "UPLOAD_FAILED",
+              requestId: envelope.request_id || xhr.getResponseHeader("x-request-id"),
+            },
+          ),
+        );
+      });
+
+      xhr.addEventListener("error", () => {
+        reject(
+          new ApiClientError("Upload failed due to a network error.", {
+            status: 0,
+            errorCode: "NETWORK_ERROR",
+          }),
+        );
+      });
+
+      const body = new FormData();
+      body.append("file", file);
+      xhr.send(body);
+    });
+  },
+
+  async indexDocument(documentId: string): Promise<DocumentResponse> {
+    return requestJson<DocumentResponse>(`/api/v1/documents/${documentId}/index`, {
+      method: "POST",
+      requireCsrf: true,
+    });
+  },
+
+  async deleteDocument(documentId: string): Promise<DocumentDeleteResponse> {
+    return requestJson<DocumentDeleteResponse>(`/api/v1/documents/${documentId}`, {
+      method: "DELETE",
+      requireCsrf: true,
+    });
+  },
+
+  async getDocumentChunks(
+    documentId: string,
+    limit = 50,
+    offset = 0,
+  ): Promise<DocumentChunkListResponse> {
+    return requestJson<DocumentChunkListResponse>(
+      `/api/v1/documents/${documentId}/chunks?limit=${limit}&offset=${offset}`,
+      { method: "GET" },
+    );
+  },
+
+  async searchRetrieval(payload: RetrievalSearchRequest): Promise<RetrievalSearchResponse> {
+    return requestJson<RetrievalSearchResponse>("/api/v1/retrieval/search", {
+      method: "POST",
+      requireCsrf: true,
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async listConversations(limit = 30, offset = 0): Promise<ConversationListResponse> {
+    return requestJson<ConversationListResponse>(
+      `/api/v1/conversations?limit=${limit}&offset=${offset}`,
+      { method: "GET" },
+    );
+  },
+
+  async createConversation(
+    payload: ConversationCreateRequest,
+  ): Promise<ConversationSummaryResponse> {
+    return requestJson<ConversationSummaryResponse>("/api/v1/conversations", {
+      method: "POST",
+      requireCsrf: true,
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getConversation(
+    conversationId: string,
+    limit = 50,
+    offset = 0,
+  ): Promise<ConversationDetailResponse> {
+    return requestJson<ConversationDetailResponse>(
+      `/api/v1/conversations/${conversationId}?limit=${limit}&offset=${offset}`,
+      { method: "GET" },
+    );
+  },
+
+  async deleteConversation(conversationId: string): Promise<ConversationDeleteResponse> {
+    return requestJson<ConversationDeleteResponse>(`/api/v1/conversations/${conversationId}`, {
+      method: "DELETE",
+      requireCsrf: true,
+    });
+  },
+
+  async sendChatTurn(payload: ChatRequest): Promise<ChatResponse> {
+    return requestJson<ChatResponse>("/api/v1/chat", {
+      method: "POST",
+      requireCsrf: true,
+      body: JSON.stringify(payload),
+    });
+  },
+};

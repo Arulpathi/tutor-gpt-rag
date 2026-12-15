@@ -9,6 +9,11 @@ __pycache__
 .env
 .env.*
 docs
-frontend
+frontend/node_modules
+frontend/.next
+frontend/test-results
+frontend/playwright-report
+frontend/coverage
+frontend/.env*
 *.db
 *.sqlite*
