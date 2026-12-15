@@ -82,13 +82,17 @@ class EmbeddingProvider(ABC):
 
 
 class FastEmbedEmbeddingProvider(EmbeddingProvider):
-    """CPU-compatible ONNX FastEmbed provider with lazy initialization."""
+    """CPU-compatible ONNX FastEmbed provider with lazy initialization and HF revision pinning."""
 
     def __init__(
         self,
         *,
         model_name: str = "BAAI/bge-small-en-v1.5",
-        model_version: str = "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
+        model_version: str = (
+            "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a:aa8f8b060edb00e03bfdd08813a2949946c8ba55"
+        ),
+        onnx_repo: str = "Qdrant/bge-small-en-v1.5-onnx-Q",
+        onnx_revision: str = "aa8f8b060edb00e03bfdd08813a2949946c8ba55",
         dimensions: int = 384,
         batch_size: int = 16,
         max_input_tokens: int = 512,
@@ -97,6 +101,8 @@ class FastEmbedEmbeddingProvider(EmbeddingProvider):
     ) -> None:
         self.model_name = model_name
         self.model_version = model_version
+        self.onnx_repo = onnx_repo
+        self.onnx_revision = onnx_revision
         self.dimensions = dimensions
         self.batch_size = batch_size
         self.max_input_tokens = max_input_tokens
@@ -115,6 +121,16 @@ class FastEmbedEmbeddingProvider(EmbeddingProvider):
                 kwargs: dict[str, object] = {"model_name": self.model_name}
                 if self.cache_dir:
                     kwargs["cache_dir"] = self.cache_dir
+                if self.onnx_repo and self.onnx_revision:
+                    from huggingface_hub import snapshot_download
+
+                    pinned_dir = snapshot_download(
+                        repo_id=self.onnx_repo,
+                        revision=self.onnx_revision,
+                        cache_dir=self.cache_dir,
+                    )
+                    kwargs["specific_model_path"] = pinned_dir
+                    kwargs["local_files_only"] = True
                 self._embedder = TextEmbedding(**kwargs)
             return self._embedder
 
@@ -201,7 +217,9 @@ def build_embedding_provider(settings: Settings) -> EmbeddingProvider:
         )
     return FastEmbedEmbeddingProvider(
         model_name=settings.embedding_model,
-        model_version=settings.embedding_model_revision,
+        model_version=f"{settings.embedding_model_revision}:{settings.embedding_onnx_revision}",
+        onnx_repo=settings.embedding_onnx_repo,
+        onnx_revision=settings.embedding_onnx_revision,
         dimensions=settings.embedding_dimensions,
         batch_size=settings.embedding_batch_size,
         max_input_tokens=settings.model_max_input_tokens,

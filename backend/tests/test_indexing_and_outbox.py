@@ -410,3 +410,169 @@ def test_concurrent_duplicate_indexing_returns_conflict(
             f2 = pool.submit(_post_index, True)
             statuses = sorted([f1.result(), f2.result()])
         assert statuses == [200, 409]
+
+
+def test_delayed_failed_outbox_cleanup_never_deletes_retried_generation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _build_index_app(tmp_path)
+    with TestClient(app) as client:
+        sess = client.post("/api/v1/sessions")
+        csrf = sess.json()["csrf_token"]
+        session_uuid = UUID(sess.json()["session_id"])
+
+        pdf = make_digital_pdf_bytes(["Generation-fenced vector cleanup preserves retried chunks."])
+        up = client.post(
+            "/api/v1/documents",
+            files={"file": ("gen_fence.pdf", pdf, "application/pdf")},
+            headers={"X-CSRF-Token": csrf},
+        )
+        doc_id = up.json()["id"]
+
+        orig_upsert = app.state.vector_store.upsert_document_chunks
+        orig_delete = app.state.vector_store.delete_document_vectors
+
+        # Attempt 1: partial upsert fails AND cleanup temporarily fails (queued in outbox for gen=1)
+        monkeypatch.setattr(app.state.vector_store, "upsert_document_chunks", lambda *_a, **_kw: 0)
+        monkeypatch.setattr(
+            app.state.vector_store,
+            "delete_document_vectors",
+            lambda **_kw: (_ for _ in ()).throw(DependencyUnavailableError("qdrant down")),
+        )
+        fail_resp = client.post(f"/api/v1/documents/{doc_id}/index", headers={"X-CSRF-Token": csrf})
+        assert fail_resp.status_code == 500
+
+        with app.state.db_session_factory() as db:
+            outbox_gen1 = db.scalar(
+                select(VectorCleanupOutbox).where(VectorCleanupOutbox.document_id == UUID(doc_id))
+            )
+            assert outbox_gen1 is not None
+            assert outbox_gen1.indexing_generation == 1
+
+        # Attempt 2: Qdrant upsert works while Attempt 1 cleanup is STILL pending in outbox
+        monkeypatch.setattr(app.state.vector_store, "upsert_document_chunks", orig_upsert)
+        retry_resp = client.post(
+            f"/api/v1/documents/{doc_id}/index", headers={"X-CSRF-Token": csrf}
+        )
+        assert retry_resp.status_code == 200
+        assert retry_resp.json()["status"] == "ready"
+
+        # Now restore delete and run delayed Attempt 1 cleanup outbox!
+        monkeypatch.setattr(app.state.vector_store, "delete_document_vectors", orig_delete)
+        drained = process_vector_cleanup_outbox(
+            app.state.db_session_factory,
+            app.state.vector_store,
+            ignore_backoff=True,
+        )
+        assert drained >= 1
+
+        # Generation 2 vectors and search MUST remain completely intact!
+        search_resp = client.post(
+            "/api/v1/retrieval/search",
+            json={"query": "Generation-fenced vector cleanup", "retrieval_mode": "dense"},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert search_resp.status_code == 200
+        results = search_resp.json()["results"]
+        assert len(results) == 1
+        assert results[0]["document_id"] == doc_id
+
+        with app.state.db_session_factory() as db:
+            doc = db.scalar(select(DocumentRecord).where(DocumentRecord.id == UUID(doc_id)))
+            assert doc is not None
+            assert doc.indexing_generation == 2
+        assert (
+            len(
+                app.state.vector_store.search(
+                    query_vector=app.state.embedding_provider.embed_query("Generation-fenced"),
+                    session_id=session_uuid,
+                    allowed_document_ids=[UUID(doc_id)],
+                    limit=5,
+                )
+            )
+            == 1
+        )
+
+
+def test_indexing_timeout_cancels_late_upsert_and_allows_clean_retry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+    import time
+
+    app = _build_index_app(tmp_path, indexing_timeout_seconds=5)
+    # Override timeout tight for test after Settings validation (min Settings field is 5s)
+    app.state.settings.indexing_timeout_seconds = 0.15  # type: ignore[assignment]
+
+    with TestClient(app) as client:
+        sess = client.post("/api/v1/sessions")
+        csrf = sess.json()["csrf_token"]
+        pdf = make_digital_pdf_bytes(["Timeout and late write fencing test text."])
+        up = client.post(
+            "/api/v1/documents",
+            files={"file": ("timeout_idx.pdf", pdf, "application/pdf")},
+            headers={"X-CSRF-Token": csrf},
+        )
+        doc_id = up.json()["id"]
+
+        orig_embed = app.state.embedding_provider.embed_passages
+        late_finish = threading.Event()
+
+        def _slow_embed(texts):
+            time.sleep(0.35)
+            try:
+                return orig_embed(texts)
+            finally:
+                late_finish.set()
+
+        monkeypatch.setattr(app.state.embedding_provider, "embed_passages", _slow_embed)
+        resp = client.post(f"/api/v1/documents/{doc_id}/index", headers={"X-CSRF-Token": csrf})
+        assert resp.status_code == 504
+        assert resp.json()["error_code"] == "INDEXING_TIMEOUT"
+        assert late_finish.wait(timeout=2.0)
+
+        doc_state = client.get(f"/api/v1/documents/{doc_id}").json()
+        assert doc_state["status"] == "failed"
+        assert doc_state["failure_stage"] == "indexing"
+
+        # Restore speed and retry succeeds cleanly on generation 2
+        monkeypatch.setattr(app.state.embedding_provider, "embed_passages", orig_embed)
+        retry = client.post(f"/api/v1/documents/{doc_id}/index", headers={"X-CSRF-Token": csrf})
+        assert retry.status_code == 200
+        assert retry.json()["status"] == "ready"
+
+
+def test_incompatible_embedding_version_document_rejected_on_search(tmp_path: Path) -> None:
+    app = _build_index_app(tmp_path)
+    with TestClient(app) as client:
+        sess = client.post("/api/v1/sessions")
+        csrf = sess.json()["csrf_token"]
+        pdf = make_digital_pdf_bytes(["Version compatibility check content."])
+        up = client.post(
+            "/api/v1/documents",
+            files={"file": ("ver.pdf", pdf, "application/pdf")},
+            headers={"X-CSRF-Token": csrf},
+        )
+        doc_id = up.json()["id"]
+        assert (
+            client.post(
+                f"/api/v1/documents/{doc_id}/index", headers={"X-CSRF-Token": csrf}
+            ).status_code
+            == 200
+        )
+
+        # Simulate active provider upgrading to a new model version
+        app.state.embedding_provider.model_version = "fake-v2-incompatible"
+        mismatch = client.post(
+            "/api/v1/retrieval/search",
+            json={
+                "query": "compatibility",
+                "document_ids": [doc_id],
+                "retrieval_mode": "dense",
+            },
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert mismatch.status_code == 409
+        assert mismatch.json()["error_code"] == "EMBEDDING_VERSION_MISMATCH"

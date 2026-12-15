@@ -112,16 +112,32 @@ def test_fastembed_provider_lazy_init_and_batched_validation(
 
     monkeypatch.setattr(fastembed, "TextEmbedding", _FakeTextEmbedding)
 
+    import huggingface_hub
+
+    snapshot_calls: list[dict[str, object]] = []
+
+    def _fake_snapshot_download(**kwargs: object) -> str:
+        snapshot_calls.append(kwargs)
+        return "/tmp/fastembed-cache/pinned-snapshot"
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", _fake_snapshot_download)
+
     provider = FastEmbedEmbeddingProvider(
         cache_dir=str(Path("/tmp/fastembed-cache")),
         batch_size=8,
     )
     # Zero initialization happens until actual embedding call
     assert init_calls == []
+    assert snapshot_calls == []
 
     vecs = provider.embed_passages(["passage one", "passage two"])
+    assert len(snapshot_calls) == 1
+    assert snapshot_calls[0]["repo_id"] == "Qdrant/bge-small-en-v1.5-onnx-Q"
+    assert snapshot_calls[0]["revision"] == "aa8f8b060edb00e03bfdd08813a2949946c8ba55"
     assert len(init_calls) == 1
     assert init_calls[0]["model_name"] == "BAAI/bge-small-en-v1.5"
+    assert init_calls[0]["specific_model_path"] == "/tmp/fastembed-cache/pinned-snapshot"
+    assert init_calls[0]["local_files_only"] is True
     assert passage_batches == [8]
     assert vecs[0][0] == pytest.approx(1.0)
 

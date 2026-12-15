@@ -69,6 +69,9 @@ class DocumentRecord(Base):
             "indexed_chunk_count >= 0", name="ck_documents_indexed_chunk_count_non_negative"
         ),
         CheckConstraint(
+            "indexing_generation >= 0", name="ck_documents_indexing_generation_non_negative"
+        ),
+        CheckConstraint(
             "status IN ('uploaded', 'parsing', 'parsed', 'indexing', 'ready', 'failed')",
             name="ck_documents_valid_status",
         ),
@@ -93,6 +96,7 @@ class DocumentRecord(Base):
     extracted_char_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     chunk_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     indexed_chunk_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    indexing_generation: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     embedding_model: Mapped[str | None] = mapped_column(String(120), nullable=True)
     embedding_version: Mapped[str | None] = mapped_column(String(120), nullable=True)
     indexed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -155,11 +159,18 @@ class VectorCleanupOutbox(Base):
     """Durable cleanup queue ensuring Qdrant deletes eventually converge after PG commits."""
 
     __tablename__ = "vector_cleanup_outbox"
-    __table_args__ = (CheckConstraint("attempts >= 0", name="ck_outbox_attempts_non_negative"),)
+    __table_args__ = (
+        CheckConstraint("attempts >= 0", name="ck_outbox_attempts_non_negative"),
+        CheckConstraint(
+            "indexing_generation IS NULL OR indexing_generation >= 0",
+            name="ck_outbox_indexing_generation_non_negative",
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
     session_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False, index=True)
     document_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True, index=True)
+    indexing_generation: Mapped[int | None] = mapped_column(Integer, nullable=True)
     collection_name: Mapped[str] = mapped_column(String(128), nullable=False)
     reason: Mapped[str] = mapped_column(String(64), nullable=False)
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

@@ -32,16 +32,17 @@
 | **Rate & Concurrency Caps** | `20` sessions / `10` uploads per `60s`; `2` parses; `2` indexes | Bounded `SlidingWindowRateLimiter` (`max_keys=10,000`, `429`) + `asyncio.Semaphore` (`503`) |
 | **Subprocess Isolation** | `30s` timeout + `proc.kill()` + best-effort POSIX `512 MB` `RLIMIT_AS` | `pdf_worker.py` runs `pypdf` in a killable child process (`504 PARSER_TIMEOUT`) |
 | **Content & Token Limits** | `100` pages, `500,000` chars, `600` chunks, `<= 512` input tokens | Rejects encrypted, empty, scanned (`OCR_REQUIRED`), and over-budget inputs |
-| **Qdrant Scoping & Storage** | Mandatory `session_id` + `document_id` filter; zero raw text in payload | Stores only IDs + page/chunk/model metadata in Qdrant; revalidates every candidate against PostgreSQL (`status == "ready"`) before returning evidence |
-| **Eventual Vector Cleanup** | Durable `vector_cleanup_outbox` + exponential backoff | Retries failed Qdrant deletes safely; PostgreSQL prevents orphan/stale/deleted chunks from ever being served |
+| **Qdrant Scoping & Storage** | Mandatory `session_id`, `document_id`, & model/version filter; zero raw text in payload | Stores only IDs, `indexing_generation`, page/chunk & model metadata in Qdrant; revalidates `SessionRecord.expires_at > now`, `status == "ready"`, model/version, and `indexing_generation` against PostgreSQL before returning evidence |
+| **Eventual Vector Cleanup** | Generation-fenced durable `vector_cleanup_outbox` + exponential backoff | Retries failed Qdrant deletes targeting the recorded `collection_name` and `indexing_generation` so delayed failure cleanup never damages retried ready vectors |
 
 ### Remaining Security Limitations
 
 1. **No OS-level container/seccomp sandbox per PDF:** `pdf_worker.py` runs as an unprivileged child OS process (`appuser` in Docker), not inside a separate Firecracker/seccomp-bpf micro-sandbox. **POSIX `RLIMIT_AS` (`512 MB`) is best-effort only and is NOT enforced on Windows hosts.**
-2. **Compressed stream / object-graph complexity:** Crafted PDFs can still consume up to `30s` of CPU or `512 MB` RAM inside the worker before termination.
-3. **Process-local rate limiting & BM25 cache:** `SlidingWindowRateLimiter` and `SessionBM25Cache` live in single-process memory; multi-worker horizontal scaling would require shared state.
-4. **PostgreSQL + Qdrant eventual consistency:** Document deletion immediately commits inside PostgreSQL and attempts Qdrant deletion post-commit via `vector_cleanup_outbox`. If Qdrant is temporarily unreachable, stale vectors may remain in Qdrant until backoff reconciliation succeeds, though PostgreSQL revalidation guarantees they are never returned by retrieval.
-5. **Digital-only PDFs:** Scanned or image-only PDFs are intentionally rejected with `OCR_REQUIRED` until post-V1 OCR hardening is implemented.
+2. **Non-hard-cancellable synchronous ONNX inference:** `asyncio.wait_for` returns `504 INDEXING_TIMEOUT` promptly on overrun and sets cooperative cancellation flags before Qdrant batch upserts, while generation fencing prevents late workers from finalizing or mutating newer indexing attempts—however, an in-flight native ONNX inference thread finishes in the background rather than being pre-emptively killed at the C++ layer.
+3. **Compressed stream / object-graph complexity:** Crafted PDFs can still consume up to `30s` of CPU or `512 MB` RAM inside the worker before termination.
+4. **Process-local rate limiting & BM25 cache:** `SlidingWindowRateLimiter` and `SessionBM25Cache` live in single-process memory; multi-worker horizontal scaling would require shared state.
+5. **PostgreSQL + Qdrant eventual consistency:** Document deletion immediately commits inside PostgreSQL and attempts Qdrant deletion post-commit via `vector_cleanup_outbox`. If Qdrant is temporarily unreachable, stale vectors may remain in Qdrant until backoff reconciliation succeeds, though PostgreSQL revalidation guarantees they are never returned by retrieval.
+6. **Digital-only PDFs:** Scanned or image-only PDFs are intentionally rejected with `OCR_REQUIRED` until post-V1 OCR hardening is implemented.
 
 ---
 

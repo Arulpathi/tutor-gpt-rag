@@ -9,12 +9,23 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend.app.core.config import Settings
-from backend.app.core.errors import ConflictError, NotFoundError, UnprocessableEntityError
+from backend.app.core.errors import (
+    ConflictError,
+    NotFoundError,
+    UnauthorizedError,
+    UnprocessableEntityError,
+)
+from backend.app.core.security import ensure_utc
 from backend.app.providers.embeddings import EmbeddingProvider
 from backend.app.rag.bm25 import BM25CorpusEntry, BM25Index, BM25SearchHit, SessionBM25Cache
 from backend.app.rag.rrf import FusedCandidate, fuse_rrf
 from backend.app.schemas.retrieval import RetrievalSearchResponse, RetrievedEvidenceItem
-from backend.app.storage.models import DocumentChunkRecord, DocumentRecord
+from backend.app.storage.models import (
+    DocumentChunkRecord,
+    DocumentRecord,
+    SessionRecord,
+    utc_now,
+)
 from backend.app.storage.vector_store import QdrantVectorStore, VectorSearchHit
 
 
@@ -29,6 +40,7 @@ class _RevalidatedChunk:
     char_start: int
     char_end: int
     text: str
+    indexing_generation: int
 
 
 def _resolve_ready_documents(
@@ -36,7 +48,13 @@ def _resolve_ready_documents(
     *,
     session_id: UUID,
     requested_document_ids: Sequence[UUID] | None,
+    embedding_model: str | None = None,
+    embedding_version: str | None = None,
 ) -> list[DocumentRecord]:
+    session_row = db.scalar(select(SessionRecord).where(SessionRecord.id == session_id))
+    if session_row is None or ensure_utc(session_row.expires_at) <= utc_now():
+        raise UnauthorizedError("Session is invalid or expired.")
+
     if requested_document_ids is not None:
         unique_ids = list(dict.fromkeys(requested_document_ids))
         docs = list(
@@ -55,21 +73,38 @@ def _resolve_ready_documents(
                 "One or more selected documents are not indexed yet.",
                 error_code="DOCUMENT_NOT_READY",
             )
+        if embedding_model is not None and embedding_version is not None:
+            incompatible = [
+                d
+                for d in docs
+                if d.embedding_model != embedding_model or d.embedding_version != embedding_version
+            ]
+            if incompatible:
+                raise ConflictError(
+                    "One or more selected documents were indexed with an incompatible "
+                    "embedding model or version and must be re-indexed.",
+                    error_code="EMBEDDING_VERSION_MISMATCH",
+                )
         return docs
 
-    ready_docs = list(
-        db.scalars(
-            select(DocumentRecord)
-            .where(
-                DocumentRecord.session_id == session_id,
-                DocumentRecord.status == "ready",
-            )
-            .order_by(DocumentRecord.created_at.asc())
+    filters = [
+        DocumentRecord.session_id == session_id,
+        DocumentRecord.status == "ready",
+    ]
+    if embedding_model is not None and embedding_version is not None:
+        filters.extend(
+            [
+                DocumentRecord.embedding_model == embedding_model,
+                DocumentRecord.embedding_version == embedding_version,
+            ]
         )
+
+    ready_docs = list(
+        db.scalars(select(DocumentRecord).where(*filters).order_by(DocumentRecord.created_at.asc()))
     )
     if not ready_docs:
         raise ConflictError(
-            "No indexed documents are available in the current session.",
+            "No indexed documents compatible with the active embedding model are available.",
             error_code="NO_INDEXED_DOCUMENTS",
         )
     return ready_docs
@@ -116,18 +151,34 @@ def _revalidate_chunks_in_postgres(
     session_id: UUID,
     allowed_doc_ids: Sequence[UUID],
     candidate_chunk_ids: Sequence[UUID],
+    embedding_model: str | None = None,
+    embedding_version: str | None = None,
 ) -> dict[UUID, _RevalidatedChunk]:
+    session_row = db.scalar(select(SessionRecord).where(SessionRecord.id == session_id))
+    if session_row is None or ensure_utc(session_row.expires_at) <= utc_now():
+        raise UnauthorizedError("Session is invalid or expired.")
+
     if not candidate_chunk_ids:
         return {}
+    filters = [
+        DocumentRecord.session_id == session_id,
+        DocumentRecord.status == "ready",
+        DocumentRecord.id.in_(allowed_doc_ids),
+        DocumentChunkRecord.id.in_(candidate_chunk_ids),
+    ]
+    if embedding_model is not None:
+        filters.append(DocumentRecord.embedding_model == embedding_model)
+    if embedding_version is not None:
+        filters.append(DocumentRecord.embedding_version == embedding_version)
+
     rows = db.execute(
-        select(DocumentChunkRecord, DocumentRecord.filename)
-        .join(DocumentRecord, DocumentChunkRecord.document_id == DocumentRecord.id)
-        .where(
-            DocumentRecord.session_id == session_id,
-            DocumentRecord.status == "ready",
-            DocumentRecord.id.in_(allowed_doc_ids),
-            DocumentChunkRecord.id.in_(candidate_chunk_ids),
+        select(
+            DocumentChunkRecord,
+            DocumentRecord.filename,
+            DocumentRecord.indexing_generation,
         )
+        .join(DocumentRecord, DocumentChunkRecord.document_id == DocumentRecord.id)
+        .where(*filters)
     ).all()
     return {
         chunk.id: _RevalidatedChunk(
@@ -140,8 +191,9 @@ def _revalidate_chunks_in_postgres(
             char_start=chunk.char_start,
             char_end=chunk.char_end,
             text=chunk.text,
+            indexing_generation=indexing_gen,
         )
-        for chunk, filename in rows
+        for chunk, filename, indexing_gen in rows
     }
 
 
@@ -178,6 +230,8 @@ def execute_retrieval_search(
             db,
             session_id=session_id,
             requested_document_ids=requested_document_ids,
+            embedding_model=embedding_provider.model_name,
+            embedding_version=embedding_provider.model_version,
         )
         allowed_doc_ids = [d.id for d in ready_docs]
         bm25_index = (
@@ -201,6 +255,8 @@ def execute_retrieval_search(
             query_vector=query_vec,
             session_id=session_id,
             allowed_document_ids=allowed_doc_ids,
+            embedding_model=embedding_provider.model_name,
+            embedding_version=embedding_provider.model_version,
             limit=candidate_limit,
             timeout_seconds=settings.retrieval_timeout_seconds,
         )
@@ -226,9 +282,19 @@ def execute_retrieval_search(
             session_id=session_id,
             allowed_doc_ids=allowed_doc_ids,
             candidate_chunk_ids=raw_candidate_ids,
+            embedding_model=embedding_provider.model_name,
+            embedding_version=embedding_provider.model_version,
         )
 
-    valid_dense = [h for h in dense_hits if h.chunk_id in canonical_map]
+    valid_dense = [
+        h
+        for h in dense_hits
+        if h.chunk_id in canonical_map
+        and (
+            h.indexing_generation is None
+            or h.indexing_generation == canonical_map[h.chunk_id].indexing_generation
+        )
+    ]
     valid_bm25 = [h for h in bm25_hits if h.chunk_id in canonical_map]
 
     items: list[RetrievedEvidenceItem] = []

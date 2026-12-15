@@ -28,11 +28,12 @@
 - [x] **Dense, BM25 & Hybrid RRF Retrieval (`rag/`, `routes/retrieval.py`):** Code-preserving Okapi `BM25Index` + bounded `SessionBM25Cache` (LRU, explicit invalidation), 1-based `fuse_rrf` (`k=60`, candidate `20`, top `5`), and `POST /api/v1/retrieval/search` enforcing CSRF, ownership, and `ready` state.
 - [x] **Extended Synthetic Corpus & Reproducible Benchmark (`eval/`):** Added `cs204_benchmark_guide.pdf` (`4` synthetic PDFs total), `28`-query `dev` (`14`) + `held_out` (`14`) benchmark (`eval/benchmark_dataset.json`), and CLI runner (`eval/run_retrieval_eval.py`).
 - [x] **Verified Local Checks (Python 3.12 Container + Compose Stack):**
-  - `ruff check .` & `ruff format --check .` passed (`67 files already formatted`).
-  - Unit & in-memory `pytest -v` passed (`86 passed, 4 skipped` without `TEST_POSTGRES_URL`).
-  - Real PostgreSQL 16 + Real Qdrant v1.13.4 integration `pytest -v backend/tests/test_postgres_integration.py` passed (`4 passed in 6.27s`).
+  - `ruff check .` & `ruff format --check .` passed (`70 files already formatted`).
+  - Unit & in-memory `pytest -v` passed (`91 passed, 4 skipped` without `TEST_POSTGRES_URL`).
+  - Real PostgreSQL 16 + Real Qdrant v1.13.4 integration `pytest -v backend/tests/test_postgres_integration.py` passed (`4 passed in 7.55s`).
   - `pip-audit -r requirements-dev.txt` passed (`No known vulnerabilities found`).
   - Full Docker Compose smoke test (`postgres:16-alpine` + `qdrant:v1.13.4` + `backend`) passed (`GET /health` `200`, `GET /ready` `200`).
+  - Generation-safe outbox vector cleanup, cooperative indexing timeout/cancellation fencing, HF ONNX revision pinning (`snapshot_download` + `specific_model_path`), cross-model/version filtering, and mid-retrieval session expiration revalidation verified by regression tests.
   - Real FastEmbed `BAAI/bge-small-en-v1.5` benchmark (`all` `24` ans / `4` unans): `dense` MRR@5 `0.872`, `bm25` MRR@5 `0.979`, `hybrid` MRR@5 `0.958` (`held_out` `hybrid` MRR@5 `1.000`), `0` isolation violations (`docs/EVALUATION.md`, `docs/INTERVIEW_GUIDE.md`).
 
 ---

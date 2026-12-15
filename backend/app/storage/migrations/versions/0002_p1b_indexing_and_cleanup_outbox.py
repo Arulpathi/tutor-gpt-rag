@@ -22,6 +22,9 @@ def upgrade() -> None:
         batch_op.add_column(
             sa.Column("indexed_chunk_count", sa.Integer(), nullable=False, server_default="0")
         )
+        batch_op.add_column(
+            sa.Column("indexing_generation", sa.Integer(), nullable=False, server_default="0")
+        )
         batch_op.add_column(sa.Column("embedding_model", sa.String(length=120), nullable=True))
         batch_op.add_column(sa.Column("embedding_version", sa.String(length=120), nullable=True))
         batch_op.add_column(sa.Column("indexed_at", sa.DateTime(timezone=True), nullable=True))
@@ -29,6 +32,10 @@ def upgrade() -> None:
         batch_op.create_check_constraint(
             "ck_documents_indexed_chunk_count_non_negative",
             "indexed_chunk_count >= 0",
+        )
+        batch_op.create_check_constraint(
+            "ck_documents_indexing_generation_non_negative",
+            "indexing_generation >= 0",
         )
         batch_op.create_check_constraint(
             "ck_documents_valid_status",
@@ -44,6 +51,7 @@ def upgrade() -> None:
         sa.Column("id", sa.Uuid(as_uuid=True), nullable=False),
         sa.Column("session_id", sa.Uuid(as_uuid=True), nullable=False),
         sa.Column("document_id", sa.Uuid(as_uuid=True), nullable=True),
+        sa.Column("indexing_generation", sa.Integer(), nullable=True),
         sa.Column("collection_name", sa.String(length=128), nullable=False),
         sa.Column("reason", sa.String(length=64), nullable=False),
         sa.Column("attempts", sa.Integer(), nullable=False),
@@ -51,6 +59,10 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("next_retry_at", sa.DateTime(timezone=True), nullable=False),
         sa.CheckConstraint("attempts >= 0", name="ck_outbox_attempts_non_negative"),
+        sa.CheckConstraint(
+            "indexing_generation IS NULL OR indexing_generation >= 0",
+            name="ck_outbox_indexing_generation_non_negative",
+        ),
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index(
@@ -82,11 +94,13 @@ def downgrade() -> None:
     with op.batch_alter_table("documents") as batch_op:
         batch_op.drop_constraint("ck_documents_valid_failure_stage", type_="check")
         batch_op.drop_constraint("ck_documents_valid_status", type_="check")
+        batch_op.drop_constraint("ck_documents_indexing_generation_non_negative", type_="check")
         batch_op.drop_constraint("ck_documents_indexed_chunk_count_non_negative", type_="check")
         batch_op.drop_column("failure_stage")
         batch_op.drop_column("indexed_at")
         batch_op.drop_column("embedding_version")
         batch_op.drop_column("embedding_model")
+        batch_op.drop_column("indexing_generation")
         batch_op.drop_column("indexed_chunk_count")
         batch_op.create_check_constraint(
             "ck_documents_valid_status",

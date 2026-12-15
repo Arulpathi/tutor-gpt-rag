@@ -232,3 +232,54 @@ def test_retrieval_modes_validation_isolation_and_dependency_timeout(
             headers={"X-CSRF-Token": csrf_a},
         )
         assert outage.status_code == 503
+
+
+def test_session_expiration_during_final_retrieval_revalidation_rejected(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import timedelta
+    from uuid import UUID
+
+    from sqlalchemy import select
+
+    from backend.app.storage.models import SessionRecord, utc_now
+
+    app = _build_retrieval_app(tmp_path)
+    with TestClient(app) as client:
+        sess = client.post("/api/v1/sessions").json()
+        csrf = sess["csrf_token"]
+        session_uuid = UUID(sess["session_id"])
+
+        pdf = make_digital_pdf_bytes(["Session expiration mid-retrieval check."])
+        up = client.post(
+            "/api/v1/documents",
+            files={"file": ("exp_mid.pdf", pdf, "application/pdf")},
+            headers={"X-CSRF-Token": csrf},
+        ).json()
+        assert (
+            client.post(
+                f"/api/v1/documents/{up['id']}/index",
+                headers={"X-CSRF-Token": csrf},
+            ).status_code
+            == 200
+        )
+
+        orig_search = app.state.vector_store.search
+
+        def _expire_session_mid_search(**kwargs):
+            hits = orig_search(**kwargs)
+            with app.state.db_session_factory() as db:
+                row = db.scalar(select(SessionRecord).where(SessionRecord.id == session_uuid))
+                assert row is not None
+                row.expires_at = utc_now() - timedelta(minutes=1)
+                db.commit()
+            return hits
+
+        monkeypatch.setattr(app.state.vector_store, "search", _expire_session_mid_search)
+        resp = client.post(
+            "/api/v1/retrieval/search",
+            json={"query": "expiration mid-retrieval", "retrieval_mode": "hybrid"},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert resp.status_code == 401

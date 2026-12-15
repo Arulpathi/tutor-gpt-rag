@@ -152,7 +152,11 @@ def recover_stale_documents(
     )
 
     stale_indexing_rows = db.execute(
-        select(DocumentRecord.id, DocumentRecord.session_id).where(
+        select(
+            DocumentRecord.id,
+            DocumentRecord.session_id,
+            DocumentRecord.indexing_generation,
+        ).where(
             DocumentRecord.status == "indexing",
             DocumentRecord.updated_at <= cutoff,
         )
@@ -162,11 +166,12 @@ def recover_stale_documents(
     if stale_indexing_rows:
         stale_ids = [row[0] for row in stale_indexing_rows]
         if collection_name:
-            for doc_id, sess_id in stale_indexing_rows:
+            for doc_id, sess_id, generation in stale_indexing_rows:
                 enqueue_vector_cleanup(
                     db,
                     session_id=sess_id,
                     document_id=doc_id,
+                    indexing_generation=generation,
                     collection_name=collection_name,
                     reason="failed_indexing",
                 )

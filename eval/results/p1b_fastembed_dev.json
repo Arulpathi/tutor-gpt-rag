@@ -18,9 +18,9 @@
     "cpu_count": 8,
     "qdrant_mode": "memory"
   },
-  "cold_start_model_init_ms": 397.03,
-  "indexing_total_ms": 1625.83,
-  "indexing_throughput_chunks_per_sec": 6.77,
+  "cold_start_model_init_ms": 273.57,
+  "indexing_total_ms": 1704.56,
+  "indexing_throughput_chunks_per_sec": 6.45,
   "isolation_violations": 0,
   "modes": {
     "dense": {
@@ -36,8 +36,8 @@
       "precision_at_5": 0.2167,
       "mrr_at_5": 0.7847,
       "hit_rate_at_5": 1.0,
-      "latency_p50_ms": 17.79,
-      "latency_p95_ms": 21.29,
+      "latency_p50_ms": 21.85,
+      "latency_p95_ms": 26.54,
       "unanswerable_top1_mean_score": 0.5121,
       "per_query": [
         {
@@ -48,7 +48,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 18.37
+          "latency_ms": 21.42
         },
         {
           "id": "dev-02",
@@ -58,7 +58,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 0.5,
-          "latency_ms": 15.21
+          "latency_ms": 17.08
         },
         {
           "id": "dev-03",
@@ -68,7 +68,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 0.3333,
-          "latency_ms": 18.02
+          "latency_ms": 18.97
         },
         {
           "id": "dev-04",
@@ -78,7 +78,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 17.56
+          "latency_ms": 26.36
         },
         {
           "id": "dev-05",
@@ -88,7 +88,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 0.25,
-          "latency_ms": 15.83
+          "latency_ms": 18.81
         },
         {
           "id": "dev-06",
@@ -98,7 +98,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 14.92
+          "latency_ms": 22.28
         },
         {
           "id": "dev-07",
@@ -108,7 +108,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 14.77
+          "latency_ms": 24.16
         },
         {
           "id": "dev-08",
@@ -118,7 +118,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 0.3333,
-          "latency_ms": 16.73
+          "latency_ms": 19.78
         },
         {
           "id": "dev-09",
@@ -128,7 +128,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 19.15
+          "latency_ms": 23.38
         },
         {
           "id": "dev-10",
@@ -138,7 +138,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 21.13
+          "latency_ms": 23.31
         },
         {
           "id": "dev-11",
@@ -148,7 +148,7 @@
           "relevant_count": 2,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 21.6
+          "latency_ms": 26.88
         },
         {
           "id": "dev-12",
@@ -158,7 +158,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 20.13
+          "latency_ms": 24.96
         },
         {
           "id": "dev-13",
@@ -166,7 +166,7 @@
           "category": "unanswerable",
           "answerable": false,
           "top1_score": 0.5593,
-          "latency_ms": 19.92
+          "latency_ms": 19.29
         },
         {
           "id": "dev-14",
@@ -174,7 +174,7 @@
           "category": "unanswerable",
           "answerable": false,
           "top1_score": 0.4648,
-          "latency_ms": 15.99
+          "latency_ms": 16.43
         }
       ]
     },
@@ -191,8 +191,8 @@
       "precision_at_5": 0.2167,
       "mrr_at_5": 1.0,
       "hit_rate_at_5": 1.0,
-      "latency_p50_ms": 2.73,
-      "latency_p95_ms": 4.52,
+      "latency_p50_ms": 4.06,
+      "latency_p95_ms": 8.28,
       "unanswerable_top1_mean_score": 2.9115,
       "per_query": [
         {
@@ -203,7 +203,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 6.01
+          "latency_ms": 12.62
         },
         {
           "id": "dev-02",
@@ -213,7 +213,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 3.72
+          "latency_ms": 5.33
         },
         {
           "id": "dev-03",
@@ -223,7 +223,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 3.67
+          "latency_ms": 5.86
         },
         {
           "id": "dev-04",
@@ -233,7 +233,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 3.17
+          "latency_ms": 4.64
         },
         {
           "id": "dev-05",
@@ -243,7 +243,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 2.88
+          "latency_ms": 4.84
         },
         {
           "id": "dev-06",
@@ -253,7 +253,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 2.91
+          "latency_ms": 5.94
         },
         {
           "id": "dev-07",
@@ -263,7 +263,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 3.15
+          "latency_ms": 3.29
         },
         {
           "id": "dev-08",
@@ -273,7 +273,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 2.23
+          "latency_ms": 3.13
         },
         {
           "id": "dev-09",
@@ -283,7 +283,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 1.97
+          "latency_ms": 3.18
         },
         {
           "id": "dev-10",
@@ -293,7 +293,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 2.06
+          "latency_ms": 4.75
         },
         {
           "id": "dev-11",
@@ -303,7 +303,7 @@
           "relevant_count": 2,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 2.07
+          "latency_ms": 3.29
         },
         {
           "id": "dev-12",
@@ -313,7 +313,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 2.13
+          "latency_ms": 3.16
         },
         {
           "id": "dev-13",
@@ -321,7 +321,7 @@
           "category": "unanswerable",
           "answerable": false,
           "top1_score": 3.4075,
-          "latency_ms": 1.97
+          "latency_ms": 2.98
         },
         {
           "id": "dev-14",
@@ -329,7 +329,7 @@
           "category": "unanswerable",
           "answerable": false,
           "top1_score": 2.4156,
-          "latency_ms": 2.58
+          "latency_ms": 3.49
         }
       ]
     },
@@ -346,8 +346,8 @@
       "precision_at_5": 0.2167,
       "mrr_at_5": 0.9167,
       "hit_rate_at_5": 1.0,
-      "latency_p50_ms": 20.28,
-      "latency_p95_ms": 24.15,
+      "latency_p50_ms": 21.08,
+      "latency_p95_ms": 25.0,
       "unanswerable_top1_mean_score": 0.0324,
       "per_query": [
         {
@@ -358,7 +358,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 16.23
+          "latency_ms": 20.82
         },
         {
           "id": "dev-02",
@@ -368,7 +368,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 21.51
+          "latency_ms": 20.22
         },
         {
           "id": "dev-03",
@@ -378,7 +378,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 0.5,
-          "latency_ms": 20.15
+          "latency_ms": 18.5
         },
         {
           "id": "dev-04",
@@ -388,7 +388,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 23.08
+          "latency_ms": 20.54
         },
         {
           "id": "dev-05",
@@ -398,7 +398,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 0.5,
-          "latency_ms": 20.41
+          "latency_ms": 22.54
         },
         {
           "id": "dev-06",
@@ -408,7 +408,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 17.05
+          "latency_ms": 19.13
         },
         {
           "id": "dev-07",
@@ -418,7 +418,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 21.13
+          "latency_ms": 26.16
         },
         {
           "id": "dev-08",
@@ -428,7 +428,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 19.53
+          "latency_ms": 22.35
         },
         {
           "id": "dev-09",
@@ -438,7 +438,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 24.34
+          "latency_ms": 21.34
         },
         {
           "id": "dev-10",
@@ -448,7 +448,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 24.05
+          "latency_ms": 22.99
         },
         {
           "id": "dev-11",
@@ -458,7 +458,7 @@
           "relevant_count": 2,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 19.51
+          "latency_ms": 22.39
         },
         {
           "id": "dev-12",
@@ -468,7 +468,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 19.06
+          "latency_ms": 20.26
         },
         {
           "id": "dev-13",
@@ -476,7 +476,7 @@
           "category": "unanswerable",
           "answerable": false,
           "top1_score": 0.0328,
-          "latency_ms": 21.32
+          "latency_ms": 24.38
         },
         {
           "id": "dev-14",
@@ -484,7 +484,7 @@
           "category": "unanswerable",
           "answerable": false,
           "top1_score": 0.032,
-          "latency_ms": 17.07
+          "latency_ms": 20.69
         }
       ]
     }

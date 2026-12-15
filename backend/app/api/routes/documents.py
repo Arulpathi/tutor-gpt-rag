@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import tempfile
+import threading
 from functools import partial
 from pathlib import Path
 from uuid import UUID
@@ -280,16 +281,34 @@ def _mark_document_failed(
     error_code: str,
     error_message: str,
     collection_name: str | None = None,
+    expected_generation: int | None = None,
 ) -> None:
-    """Persist sanitized failure metadata and enqueue vector cleanup for failed indexing."""
+    """Persist failure metadata if generation still matches and enqueue generation cleanup."""
     with session_factory() as db:
         doc = db.scalar(
-            select(DocumentRecord).where(
+            select(DocumentRecord)
+            .where(
                 DocumentRecord.id == document_id,
                 DocumentRecord.session_id == session_id,
             )
+            .with_for_update()
         )
         if doc is None:
+            return
+        if expected_generation is not None and (
+            doc.status != "indexing" or doc.indexing_generation != expected_generation
+        ):
+            # A newer attempt or deletion has already superseded this worker; only fence cleanup.
+            if failure_stage == "indexing" and collection_name:
+                enqueue_vector_cleanup(
+                    db,
+                    session_id=session_id,
+                    document_id=document_id,
+                    indexing_generation=expected_generation,
+                    collection_name=collection_name,
+                    reason="failed_indexing",
+                )
+                db.commit()
             return
         doc.status = "failed"
         doc.failure_stage = failure_stage
@@ -303,6 +322,7 @@ def _mark_document_failed(
                 db,
                 session_id=session_id,
                 document_id=document_id,
+                indexing_generation=expected_generation,
                 collection_name=collection_name,
                 reason="failed_indexing",
             )
@@ -316,8 +336,8 @@ def _reserve_indexing_slot(
     session_id: UUID,
     embedding_model: str,
     embedding_version: str,
-) -> tuple[bool, DocumentResponse | None, list[DocumentChunkRecord]]:
-    """Lock session row, validate state, and transition parsed/failed-indexing -> indexing."""
+) -> tuple[bool, DocumentResponse | None, list[DocumentChunkRecord], int]:
+    """Lock session/doc rows, increment generation, and transition -> indexing."""
     with session_factory() as db:
         session_row = db.scalar(
             select(SessionRecord).where(SessionRecord.id == session_id).with_for_update()
@@ -349,7 +369,7 @@ def _reserve_indexing_slot(
             and doc.embedding_version == embedding_version
             and doc.indexed_chunk_count == doc.chunk_count
         ):
-            return True, _to_document_response(doc), []
+            return True, _to_document_response(doc), [], doc.indexing_generation
 
         allowed_to_index = doc.status in ("parsed", "ready") or (
             doc.status == "failed" and doc.failure_stage == "indexing"
@@ -373,6 +393,8 @@ def _reserve_indexing_slot(
                 error_code="EMPTY_DOCUMENT",
             )
 
+        doc.indexing_generation += 1
+        generation = doc.indexing_generation
         doc.status = "indexing"
         doc.failure_stage = None
         doc.error_code = None
@@ -380,7 +402,34 @@ def _reserve_indexing_slot(
         doc.indexed_chunk_count = 0
         doc.updated_at = utc_now()
         db.commit()
-        return False, None, chunks
+        return False, None, chunks, generation
+
+
+def _is_generation_active(
+    session_factory: sessionmaker[Session],
+    *,
+    session_id: UUID,
+    document_id: UUID,
+    expected_generation: int,
+    cancel_event: threading.Event,
+) -> bool:
+    if cancel_event.is_set():
+        return False
+    with session_factory() as db:
+        session_row = db.scalar(select(SessionRecord).where(SessionRecord.id == session_id))
+        if session_row is None or ensure_utc(session_row.expires_at) <= utc_now():
+            return False
+        doc = db.scalar(
+            select(DocumentRecord).where(
+                DocumentRecord.id == document_id,
+                DocumentRecord.session_id == session_id,
+            )
+        )
+        return (
+            doc is not None
+            and doc.status == "indexing"
+            and doc.indexing_generation == expected_generation
+        )
 
 
 def _embed_and_upsert_sync(
@@ -388,12 +437,28 @@ def _embed_and_upsert_sync(
     *,
     session_id: UUID,
     document_id: UUID,
+    indexing_generation: int,
+    session_factory: sessionmaker[Session],
+    cancel_event: threading.Event,
     embedding_provider: EmbeddingProvider,
     vector_store: QdrantVectorStore,
     batch_size: int,
 ) -> int:
+    def _cancelled() -> bool:
+        return not _is_generation_active(
+            session_factory,
+            session_id=session_id,
+            document_id=document_id,
+            expected_generation=indexing_generation,
+            cancel_event=cancel_event,
+        )
+
+    if _cancelled():
+        return 0
     texts = [chunk.text for chunk in chunks]
     vectors = embedding_provider.embed_passages(texts)
+    if _cancelled():
+        return 0
     points = [
         VectorChunkPoint(
             chunk_id=chunk.id,
@@ -402,6 +467,7 @@ def _embed_and_upsert_sync(
             page_number=chunk.page_number,
             chunk_index=chunk.chunk_index,
             vector=vec,
+            indexing_generation=indexing_generation,
         )
         for chunk, vec in zip(chunks, vectors, strict=True)
     ]
@@ -410,6 +476,7 @@ def _embed_and_upsert_sync(
         embedding_model=embedding_provider.model_name,
         embedding_version=embedding_provider.model_version,
         batch_size=batch_size,
+        cancel_check=_cancelled,
     )
 
 
@@ -418,6 +485,7 @@ def _finalize_document_ready(
     *,
     document_id: UUID,
     session_id: UUID,
+    expected_generation: int,
     indexed_count: int,
     expected_count: int,
     embedding_model: str,
@@ -425,7 +493,7 @@ def _finalize_document_ready(
     collection_name: str,
     bm25_cache: SessionBM25Cache,
 ) -> DocumentResponse:
-    """Mark document ready only if session/doc remain active and all vectors succeeded."""
+    """Mark ready only if session, document, and generation remain active after upsert."""
     with session_factory() as db:
         session_row = db.scalar(
             select(SessionRecord).where(SessionRecord.id == session_id).with_for_update()
@@ -436,6 +504,7 @@ def _finalize_document_ready(
                 db,
                 session_id=session_id,
                 document_id=document_id,
+                indexing_generation=expected_generation,
                 collection_name=collection_name,
                 reason="session_expired",
             )
@@ -451,13 +520,18 @@ def _finalize_document_ready(
             )
             .with_for_update()
         )
-        if doc is None or doc.status != "indexing":
+        if (
+            doc is None
+            or doc.status != "indexing"
+            or doc.indexing_generation != expected_generation
+        ):
             enqueue_vector_cleanup(
                 db,
                 session_id=session_id,
                 document_id=document_id,
+                indexing_generation=expected_generation,
                 collection_name=collection_name,
-                reason="document_delete",
+                reason="stale_indexing_generation",
             )
             db.commit()
             bm25_cache.invalidate_session(session_id)
@@ -471,6 +545,7 @@ def _finalize_document_ready(
                 db,
                 session_id=session_id,
                 document_id=document_id,
+                indexing_generation=expected_generation,
                 collection_name=collection_name,
                 reason="failed_indexing",
             )
@@ -483,6 +558,17 @@ def _finalize_document_ready(
             raise AppError(
                 "Document indexing failed due to partial vector upsert.",
                 error_code="INDEXING_FAILED",
+            )
+
+        previous_generation = expected_generation - 1
+        if previous_generation >= 1:
+            enqueue_vector_cleanup(
+                db,
+                session_id=session_id,
+                document_id=document_id,
+                indexing_generation=previous_generation,
+                collection_name=collection_name,
+                reason="superseded_generation",
             )
 
         doc.status = "ready"
@@ -677,8 +763,10 @@ async def index_document(
         ) from exc
 
     reserved_indexing = False
+    indexing_generation: int | None = None
+    cancel_event = threading.Event()
     try:
-        already_ready, ready_resp, chunks = await anyio.to_thread.run_sync(
+        already_ready, ready_resp, chunks, indexing_generation = await anyio.to_thread.run_sync(
             partial(
                 _reserve_indexing_slot,
                 session_factory,
@@ -700,6 +788,9 @@ async def index_document(
                         chunks,
                         session_id=session.id,
                         document_id=document_id,
+                        indexing_generation=indexing_generation,
+                        session_factory=session_factory,
+                        cancel_event=cancel_event,
                         embedding_provider=embedding_provider,
                         vector_store=vector_store,
                         batch_size=settings.embedding_batch_size,
@@ -708,17 +799,19 @@ async def index_document(
                 timeout=settings.indexing_timeout_seconds,
             )
         except TimeoutError as exc:
+            cancel_event.set()
             raise GatewayTimeoutError(
                 "Document indexing exceeded the allowed processing timeout.",
                 error_code="INDEXING_TIMEOUT",
             ) from exc
 
-        return await anyio.to_thread.run_sync(
+        result = await anyio.to_thread.run_sync(
             partial(
                 _finalize_document_ready,
                 session_factory,
                 document_id=document_id,
                 session_id=session.id,
+                expected_generation=indexing_generation,
                 indexed_count=indexed_count,
                 expected_count=len(chunks),
                 embedding_model=embedding_provider.model_name,
@@ -727,7 +820,12 @@ async def index_document(
                 bm25_cache=bm25_cache,
             )
         )
+        await anyio.to_thread.run_sync(
+            partial(process_vector_cleanup_outbox, session_factory, vector_store)
+        )
+        return result
     except AppError as exc:
+        cancel_event.set()
         if reserved_indexing and exc.error_code not in ("DOCUMENT_NOT_FOUND", "UNAUTHORIZED"):
             await anyio.to_thread.run_sync(
                 partial(
@@ -739,6 +837,7 @@ async def index_document(
                     error_code=exc.error_code,
                     error_message=exc.message,
                     collection_name=settings.qdrant_collection,
+                    expected_generation=indexing_generation,
                 )
             )
             await anyio.to_thread.run_sync(
@@ -746,6 +845,7 @@ async def index_document(
             )
         raise
     except asyncio.CancelledError:
+        cancel_event.set()
         if reserved_indexing:
             try:
                 await asyncio.shield(
@@ -759,6 +859,7 @@ async def index_document(
                             error_code="INDEXING_CANCELLED",
                             error_message="Document indexing was cancelled.",
                             collection_name=settings.qdrant_collection,
+                            expected_generation=indexing_generation,
                         )
                     )
                 )
@@ -766,6 +867,7 @@ async def index_document(
                 pass
         raise
     except Exception as exc:
+        cancel_event.set()
         logger.error("Unexpected document indexing failure type=%s", type(exc).__name__)
         if reserved_indexing:
             await anyio.to_thread.run_sync(
@@ -778,6 +880,7 @@ async def index_document(
                     error_code="INDEXING_FAILED",
                     error_message="Document indexing failed.",
                     collection_name=settings.qdrant_collection,
+                    expected_generation=indexing_generation,
                 )
             )
             await anyio.to_thread.run_sync(
@@ -785,6 +888,7 @@ async def index_document(
             )
         raise AppError("Failed to index document.") from exc
     finally:
+        cancel_event.set()
         if reserved_indexing:
             try:
                 await anyio.to_thread.run_sync(

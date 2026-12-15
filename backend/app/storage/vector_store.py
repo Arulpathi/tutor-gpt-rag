@@ -1,7 +1,7 @@
 """Qdrant vector store abstraction with compatibility validation and payload filtering."""
 
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from uuid import NAMESPACE_URL, UUID, uuid5
 
@@ -32,6 +32,7 @@ class VectorChunkPoint:
     page_number: int
     chunk_index: int
     vector: list[float]
+    indexing_generation: int = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,11 +44,12 @@ class VectorSearchHit:
     page_number: int
     chunk_index: int
     score: float
+    indexing_generation: int | None = None
 
 
-def stable_point_id(chunk_id: UUID) -> str:
-    """Derive deterministic UUID point ID from canonical PostgreSQL chunk UUID."""
-    return str(uuid5(NAMESPACE_URL, f"tutorgpt:chunk:{chunk_id}"))
+def stable_point_id(chunk_id: UUID, *, indexing_generation: int = 1) -> str:
+    """Derive deterministic generation-scoped UUID point ID from canonical chunk UUID."""
+    return str(uuid5(NAMESPACE_URL, f"tutorgpt:chunk:{chunk_id}:gen:{indexing_generation}"))
 
 
 class QdrantVectorStore:
@@ -119,6 +121,21 @@ class QdrantVectorStore:
                             field_name="document_id",
                             field_schema=PayloadSchemaType.KEYWORD,
                         )
+                        client.create_payload_index(
+                            collection_name=self.collection_name,
+                            field_name="indexing_generation",
+                            field_schema=PayloadSchemaType.INTEGER,
+                        )
+                        client.create_payload_index(
+                            collection_name=self.collection_name,
+                            field_name="embedding_model",
+                            field_schema=PayloadSchemaType.KEYWORD,
+                        )
+                        client.create_payload_index(
+                            collection_name=self.collection_name,
+                            field_name="embedding_version",
+                            field_schema=PayloadSchemaType.KEYWORD,
+                        )
                 else:
                     info = client.get_collection(self.collection_name)
                     vectors_cfg = info.config.params.vectors
@@ -149,9 +166,12 @@ class QdrantVectorStore:
         embedding_model: str,
         embedding_version: str,
         batch_size: int = 16,
+        cancel_check: Callable[[], bool] | None = None,
     ) -> int:
-        """Upsert normalized chunk vectors in batches with minimal metadata payload."""
+        """Upsert normalized chunk vectors in batches with generation-scoped IDs and payload."""
         if not chunks:
+            return 0
+        if cancel_check is not None and cancel_check():
             return 0
         self.ensure_collection_ready()
         client = self._get_client()
@@ -159,15 +179,21 @@ class QdrantVectorStore:
         upserted = 0
         try:
             for start in range(0, len(chunks), batch_size):
+                if cancel_check is not None and cancel_check():
+                    break
                 batch = chunks[start : start + batch_size]
                 points = [
                     PointStruct(
-                        id=stable_point_id(item.chunk_id),
+                        id=stable_point_id(
+                            item.chunk_id,
+                            indexing_generation=item.indexing_generation,
+                        ),
                         vector=item.vector,
                         payload={
                             "session_id": str(item.session_id),
                             "document_id": str(item.document_id),
                             "chunk_id": str(item.chunk_id),
+                            "indexing_generation": item.indexing_generation,
                             "page_number": item.page_number,
                             "chunk_index": item.chunk_index,
                             "embedding_model": embedding_model,
@@ -194,25 +220,35 @@ class QdrantVectorStore:
         query_vector: Sequence[float],
         session_id: UUID,
         allowed_document_ids: Sequence[UUID],
+        embedding_model: str | None = None,
+        embedding_version: str | None = None,
         limit: int = 20,
         timeout_seconds: float | None = None,
     ) -> list[VectorSearchHit]:
-        """Search Qdrant strictly scoped to session_id and allowed_document_ids."""
+        """Search Qdrant strictly scoped to session_id, allowed documents, and model version."""
         if not allowed_document_ids or limit <= 0:
             return []
 
         self.ensure_collection_ready()
         client = self._get_client()
 
-        query_filter = Filter(
-            must=[
-                FieldCondition(key="session_id", match=MatchValue(value=str(session_id))),
-                FieldCondition(
-                    key="document_id",
-                    match=MatchAny(any=[str(doc_id) for doc_id in allowed_document_ids]),
-                ),
-            ]
-        )
+        must_conditions: list[FieldCondition] = [
+            FieldCondition(key="session_id", match=MatchValue(value=str(session_id))),
+            FieldCondition(
+                key="document_id",
+                match=MatchAny(any=[str(doc_id) for doc_id in allowed_document_ids]),
+            ),
+        ]
+        if embedding_model is not None:
+            must_conditions.append(
+                FieldCondition(key="embedding_model", match=MatchValue(value=embedding_model))
+            )
+        if embedding_version is not None:
+            must_conditions.append(
+                FieldCondition(key="embedding_version", match=MatchValue(value=embedding_version))
+            )
+
+        query_filter = Filter(must=must_conditions)
         try:
             response = client.query_points(
                 collection_name=self.collection_name,
@@ -232,6 +268,7 @@ class QdrantVectorStore:
         for point in response.points:
             payload = point.payload or {}
             try:
+                raw_gen = payload.get("indexing_generation")
                 hits.append(
                     VectorSearchHit(
                         chunk_id=UUID(str(payload["chunk_id"])),
@@ -239,6 +276,7 @@ class QdrantVectorStore:
                         page_number=int(payload["page_number"]),
                         chunk_index=int(payload["chunk_index"]),
                         score=float(point.score),
+                        indexing_generation=int(raw_gen) if raw_gen is not None else None,
                     )
                 )
             except (KeyError, TypeError, ValueError):
@@ -247,30 +285,52 @@ class QdrantVectorStore:
         hits.sort(key=lambda h: (-h.score, h.page_number, h.chunk_index, str(h.chunk_id)))
         return hits
 
-    def delete_document_vectors(self, *, session_id: UUID, document_id: UUID) -> None:
-        """Delete all vectors matching (session_id, document_id)."""
-        self._delete_by_filter(
-            Filter(
-                must=[
-                    FieldCondition(key="session_id", match=MatchValue(value=str(session_id))),
-                    FieldCondition(key="document_id", match=MatchValue(value=str(document_id))),
-                ]
+    def delete_document_vectors(
+        self,
+        *,
+        session_id: UUID,
+        document_id: UUID,
+        indexing_generation: int | None = None,
+        collection_name: str | None = None,
+    ) -> None:
+        """Delete vectors matching (session_id, document_id) and optional generation."""
+        must_conditions: list[FieldCondition] = [
+            FieldCondition(key="session_id", match=MatchValue(value=str(session_id))),
+            FieldCondition(key="document_id", match=MatchValue(value=str(document_id))),
+        ]
+        if indexing_generation is not None:
+            must_conditions.append(
+                FieldCondition(
+                    key="indexing_generation",
+                    match=MatchValue(value=indexing_generation),
+                )
             )
+        self._delete_by_filter(
+            Filter(must=must_conditions),
+            collection_name=collection_name or self.collection_name,
         )
 
-    def delete_session_vectors(self, *, session_id: UUID) -> None:
+    def delete_session_vectors(
+        self,
+        *,
+        session_id: UUID,
+        collection_name: str | None = None,
+    ) -> None:
         """Delete all vectors belonging to session_id."""
         self._delete_by_filter(
-            Filter(must=[FieldCondition(key="session_id", match=MatchValue(value=str(session_id)))])
+            Filter(
+                must=[FieldCondition(key="session_id", match=MatchValue(value=str(session_id)))]
+            ),
+            collection_name=collection_name or self.collection_name,
         )
 
-    def _delete_by_filter(self, qdrant_filter: Filter) -> None:
+    def _delete_by_filter(self, qdrant_filter: Filter, *, collection_name: str) -> None:
         client = self._get_client()
         try:
-            if not client.collection_exists(self.collection_name):
+            if not client.collection_exists(collection_name):
                 return
             client.delete(
-                collection_name=self.collection_name,
+                collection_name=collection_name,
                 points_selector=FilterSelector(filter=qdrant_filter),
                 wait=True,
             )

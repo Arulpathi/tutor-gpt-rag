@@ -20,11 +20,13 @@ def enqueue_vector_cleanup(
     document_id: UUID | None,
     collection_name: str,
     reason: str,
+    indexing_generation: int | None = None,
 ) -> VectorCleanupOutbox:
     """Enqueue a cleanup record inside the active PostgreSQL transaction."""
     row = VectorCleanupOutbox(
         session_id=session_id,
         document_id=document_id,
+        indexing_generation=indexing_generation,
         collection_name=collection_name,
         reason=reason,
         attempts=0,
@@ -59,9 +61,14 @@ def process_vector_cleanup_outbox(
                 vector_store.delete_document_vectors(
                     session_id=item.session_id,
                     document_id=item.document_id,
+                    indexing_generation=item.indexing_generation,
+                    collection_name=item.collection_name,
                 )
             else:
-                vector_store.delete_session_vectors(session_id=item.session_id)
+                vector_store.delete_session_vectors(
+                    session_id=item.session_id,
+                    collection_name=item.collection_name,
+                )
         except Exception as exc:
             logger.warning(
                 "Vector cleanup outbox retry scheduled id=%s reason=%s err=%s",

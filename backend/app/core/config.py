@@ -95,6 +95,7 @@ class Settings(BaseSettings):
     embedding_model_revision: str = Field(
         default="5c38ec7c405ec4b44b94cc5a9bb96e735b38267a", min_length=1
     )
+    embedding_onnx_repo: str = Field(default="Qdrant/bge-small-en-v1.5-onnx-Q", min_length=1)
     embedding_onnx_revision: str = Field(
         default="aa8f8b060edb00e03bfdd08813a2949946c8ba55", min_length=1
     )

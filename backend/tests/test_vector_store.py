@@ -61,6 +61,7 @@ def test_qdrant_memory_collection_payload_minimization_and_scoping() -> None:
             "session_id",
             "document_id",
             "chunk_id",
+            "indexing_generation",
             "page_number",
             "chunk_index",
             "embedding_model",
@@ -105,6 +106,37 @@ def test_qdrant_memory_collection_payload_minimization_and_scoping() -> None:
         )
         == []
     )
+    store.close()
+
+
+def test_model_and_version_filtering_prevents_cross_model_mixing() -> None:
+    store = QdrantVectorStore(mode="memory", collection_name="compat_chunks", dimensions=384)
+    session_id = uuid4()
+    doc_v1 = uuid4()
+    doc_v2 = uuid4()
+    c1, c2 = uuid4(), uuid4()
+
+    store.upsert_document_chunks(
+        [VectorChunkPoint(c1, doc_v1, session_id, 1, 0, _unit_vec(0), indexing_generation=1)],
+        embedding_model="BAAI/bge-small-en-v1.5",
+        embedding_version="rev-v1",
+    )
+    store.upsert_document_chunks(
+        [VectorChunkPoint(c2, doc_v2, session_id, 1, 0, _unit_vec(0), indexing_generation=1)],
+        embedding_model="BAAI/bge-small-en-v1.5",
+        embedding_version="rev-v2",
+    )
+
+    hits_v2 = store.search(
+        query_vector=_unit_vec(0),
+        session_id=session_id,
+        allowed_document_ids=[doc_v1, doc_v2],
+        embedding_model="BAAI/bge-small-en-v1.5",
+        embedding_version="rev-v2",
+        limit=5,
+    )
+    assert [h.chunk_id for h in hits_v2] == [c2]
+    assert stable_point_id(c1, indexing_generation=1) != stable_point_id(c1, indexing_generation=2)
     store.close()
 
 
