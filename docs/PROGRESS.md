@@ -1,9 +1,10 @@
 # Project Progress — TutorGPT (`tutor-gpt-rag`)
 
-**Current Phase:** P1C Implemented (`feature/p1c-grounded-generation-citations`, Pending Review)  
+**Current Phase:** P2 Starting (`feature/p2-professional-frontend` from merged `main`)  
 **Merged P0 PR #1 (`main`):** [`9f601d6`](https://github.com/Arulpathi/tutor-gpt-rag/commit/9f601d6f96b191edcdcc7dfc377ac76ee68973ec) ([CI Run `49356403916`](https://github.com/Arulpathi/tutor-gpt-rag/actions/runs/49356403916))  
 **Merged P1A PR #2 (`main`):** [`3a12cda`](https://github.com/Arulpathi/tutor-gpt-rag/commit/3a12cdaf13bbaa698b9eba67097d07eb9eb56a9f) ([CI Run `49474497995`](https://github.com/Arulpathi/tutor-gpt-rag/actions/runs/49474497995))  
 **Merged P1B PR #3 (`main`):** [`5825d16`](https://github.com/Arulpathi/tutor-gpt-rag/commit/5825d162c66de4238042cffc011dacf6bfeb0760) ([CI Run `49483991323`](https://github.com/Arulpathi/tutor-gpt-rag/actions/runs/49483991323))  
+**Merged P1C PR #4 (`main`):** [`2e0a6d9`](https://github.com/Arulpathi/tutor-gpt-rag/commit/2e0a6d9581fc36bc2205b6b21f1cb736422ef0ae) ([CI Run `49491998341`](https://github.com/Arulpathi/tutor-gpt-rag/actions/runs/49491998341))  
 **Original Repo Status:** `Arulpathi/TutorGPT` verified `PRIVATE` (`forkCount: 0`, `stargazerCount: 0`)
 
 ---
@@ -14,7 +15,7 @@
 
 - [x] Private clean-room repo setup, session auth & CSRF, isolated `pypdf` ingestion, page-aware BGE tokenization (`0001`), pinned FastEmbed CPU ONNX embeddings, generation-fenced Qdrant indexing + `vector_cleanup_outbox` (`0002`), BM25 + RRF hybrid search, and measured retrieval benchmarks (`docs/EVALUATION.md`).
 
-### P1C — Grounded LLM Generation, Conversations & Citation Verification (Pending Review)
+### P1C — Grounded LLM Generation, Conversations & Citation Verification (Merged to `main`)
 
 - [x] **Modular `LLMProvider` (`backend/app/providers/llm.py`):** Lazy `GroqLLMProvider` (`httpx` with zero hidden retries, verified `openai/gpt-oss-20b` native `json_schema` strict support + `json_object` capability registry, explicit `429`/`404`/`5xx`/timeout error types) and deterministic `FakeLLMProvider` (`is_external = False`) for offline CI.
 - [x] **Conversations, Concurrency & Privacy Redaction (`0003_p1c_conversations`, `conversations.py`, `chat_service.py`):** Session-owned `conversations` & `conversation_messages` ORM/migration (`ON DELETE CASCADE`), `POST/GET/DELETE /api/v1/conversations*`, `POST /api/v1/chat`, atomic `SessionRecord FOR UPDATE -> ConversationRecord FOR UPDATE` row-lock ordering on both conversation creation paths and message quota enforcement, in-process `ConversationTurnGuard`, and conservative full assistant-turn redaction (`SOURCE_DELETED_REDACTED`) on document deletion excluding redacted assistant turns from future LLM history context.
