@@ -89,20 +89,10 @@ test.describe("Real Full-Stack E2E (Next.js + FastAPI + PostgreSQL + Qdrant)", (
     expect(oversizedProxyRes.body.error_code).toBe("PAYLOAD_TOO_LARGE");
     expect(oversizedProxyRes.cacheControl).toContain("no-store");
 
-    // 5. Explicitly decline consent -> verify Retrieval-Only Excerpts mode works cleanly first
+    // 5. Verify explicit consent dialog starts unchecked, declining preserves opt-out, and Retrieval-Only Excerpts work
     const composer = page.getByLabel(/Ask a question about your indexed documents/i);
     await composer.fill("What smoothing constant k does Reciprocal Rank Fusion use?");
-    await page.getByRole("button", { name: "Ask", exact: true }).click();
-    await expect(
-      page.getByRole("heading", { name: /External LLM Processing Disclosure/i }),
-    ).toBeVisible();
-    await page.getByRole("button", { name: /Decline — Use Retrieval-Only Search/i }).click();
-    await expect(page.getByText(/Retrieval-Only Excerpts/i)).toBeVisible({ timeout: 15_000 });
-    await page.getByRole("button", { name: "Close evidence drawer" }).click();
-
-    // 6. Now explicitly accept consent and execute Multi-Turn Q&A (Turn 1 + Turn 2 follow-up)
-    await composer.fill("What smoothing constant k does Reciprocal Rank Fusion use?");
-    await page.getByRole("button", { name: "Ask", exact: true }).click();
+    await page.getByRole("button", { name: /Consent Required for External LLM/i }).click();
     await expect(
       page.getByRole("heading", { name: /External LLM Processing Disclosure/i }),
     ).toBeVisible();
@@ -110,9 +100,23 @@ test.describe("Real Full-Stack E2E (Next.js + FastAPI + PostgreSQL + Qdrant)", (
       name: /I acknowledge that selected document excerpts/i,
     });
     expect(await consentCheckbox.isChecked()).toBe(false);
-    await consentCheckbox.check();
-    await page.getByRole("button", { name: /Accept & Enable AI Chat/i }).click();
+    await page.getByRole("button", { name: /Decline — Use Retrieval-Only Search/i }).click();
+    await expect(
+      page.getByRole("button", { name: /Consent Required for External LLM/i }),
+    ).toBeVisible();
 
+    await page.getByRole("button", { name: /Excerpts Only/i }).click();
+    await expect(page.getByText(/Retrieval-Only Excerpts/i)).toBeVisible({ timeout: 15_000 });
+    await page.getByRole("button", { name: "Close evidence drawer" }).click();
+
+    // 6. Now explicitly accept consent and execute Multi-Turn Q&A (Turn 1 + Turn 2 follow-up)
+    await page.getByRole("button", { name: /Consent Required for External LLM/i }).click();
+    await page.getByRole("checkbox", { name: /I acknowledge that selected document excerpts/i }).check();
+    await page.getByRole("button", { name: /Accept & Enable AI Chat/i }).click();
+    await expect(page.getByRole("button", { name: /AI Synthesis Consented/i })).toBeVisible();
+
+    await composer.fill("What smoothing constant k does Reciprocal Rank Fusion use?");
+    await page.getByRole("button", { name: "Ask", exact: true }).click();
     await expect(page.getByText(/Grounded Answer/i)).toBeVisible({ timeout: 25_000 });
     await expect(page.getByText("Simulated Fake Provider")).toBeVisible();
 
@@ -141,7 +145,20 @@ test.describe("Real Full-Stack E2E (Next.js + FastAPI + PostgreSQL + Qdrant)", (
     });
     await expect(page.getByText("manual_e2e_note.pdf")).toBeVisible({ timeout: 25_000 });
 
-    // 9. Verify tablet (768px) & mobile (390px) viewports have zero horizontal overflow + Escape drawer close
+    // 9. On Desktop with EvidenceDrawer still open, delete cited document -> open drawer + history immediately reflect deleted source
+    await page.getByRole("button", { name: "Delete cs204_lecture_notes.pdf" }).click();
+    await page.getByRole("button", { name: "Delete Document" }).click();
+    await expect(page.getByText("Redacted (Source Deleted)").first()).toBeVisible({ timeout: 15_000 });
+    await expect(
+      page.getByText(/This source document was deleted from the session/i),
+    ).toBeVisible();
+
+    // Create & delete a conversation via sidebar dialog
+    await page.getByRole("button", { name: "New Chat" }).click();
+    await page.getByRole("button", { name: /Delete conversation New Conversation/i }).first().click();
+    await page.getByRole("button", { name: "Delete Conversation" }).click();
+
+    // 10. Verify tablet (768px) & mobile (390px) viewports have zero horizontal overflow + Escape drawer close
     await page.getByRole("button", { name: "Close evidence drawer" }).click();
     for (const vp of [
       { width: 768, height: 1024 },
@@ -161,19 +178,8 @@ test.describe("Real Full-Stack E2E (Next.js + FastAPI + PostgreSQL + Qdrant)", (
     await page.keyboard.press("Escape");
     await expect(page.getByRole("heading", { name: "Source Evidence" })).toBeHidden();
 
-    // 10. Open citation drawer then delete cited document -> drawer + history immediately reflect deleted source
-    await page.locator('button:has-text("[E1]")').first().click();
-    await page.getByRole("button", { name: /Toggle documents and conversations menu/i }).click();
-    await page.getByRole("button", { name: "Delete cs204_lecture_notes.pdf" }).click();
-    await page.getByRole("button", { name: "Delete Document" }).click();
-    await expect(page.getByText("Redacted (Source Deleted)").first()).toBeVisible({ timeout: 15_000 });
-
-    // Close mobile sidebar if open, or create & delete conversation via sidebar
-    await page.getByRole("button", { name: "New Chat" }).click();
-    await page.getByRole("button", { name: /Delete conversation New Conversation/i }).first().click();
-    await page.getByRole("button", { name: "Delete Conversation" }).click();
-
     // 11. Failed session reset stays in workspace with alert, then confirmed reset clears cleanly
+    await page.getByRole("button", { name: /Toggle documents and conversations menu/i }).click();
     await page.route("**/api/v1/sessions/current", async (route) => {
       if (route.request().method() === "DELETE") {
         await page.unroute("**/api/v1/sessions/current");
