@@ -24,7 +24,8 @@ SYSTEM_GROUNDING_PROMPT = (
     "- When status is 'insufficient_evidence', segments MUST be an empty list []. Do NOT guess.\n"
     "- When status is 'answered', each segment requires claim and citations.\n"
     "- Each citation item requires an evidence_id (from <evidence id='E...'>) and a quote "
-    "(an exact verbatim substring from that specific <evidence> block)."
+    "(a concise exact verbatim substring copied from that specific <evidence> block, preserving "
+    "ASCII punctuation and exact identifiers)."
 )
 
 ANSWER_JSON_SCHEMA: dict[str, Any] = {

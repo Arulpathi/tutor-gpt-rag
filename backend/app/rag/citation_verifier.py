@@ -2,6 +2,7 @@
 
 import json
 import re
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
@@ -56,10 +57,27 @@ class CitationVerificationResult:
 
 
 _JSON_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
+_UNICODE_PUNCT_TRANSLATION = str.maketrans(
+    {
+        "\u2010": "-",
+        "\u2011": "-",
+        "\u2012": "-",
+        "\u2013": "-",
+        "\u2014": "-",
+        "\u2015": "-",
+        "\u2212": "-",
+        "\u2018": "'",
+        "\u2019": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+    }
+)
 
 
 def _normalize_for_quote_match(text: str) -> str:
-    return " ".join(text.lower().split())
+    # Fold Unicode compatibility spaces and typographic dashes/quotes emitted by LLMs.
+    normalized = unicodedata.normalize("NFKC", text).translate(_UNICODE_PUNCT_TRANSLATION)
+    return " ".join(normalized.lower().split())
 
 
 def _extract_json_text(raw_text: str) -> str:

@@ -1,8 +1,8 @@
 # TutorGPT — Citation-Grounded AI Document Intelligence
 
-> **Current Status:** **P0–P2 Merged on `main`; P3 Production Hardening & Deployment Runbook Open (PR Pending Review)**  
-> **Live Public URL:** *Not Yet Deployed* ([`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) documents verified free-tier platform constraints and zero-cost rollout steps; **no cloud deployment or paid billing is enabled yet**).  
-> **Live Groq Evaluation:** **Not Measured** (`GROQ_API_KEY` not configured in environment; [`scripts/verify_groq_capability.py`](scripts/verify_groq_capability.py) and [`eval/run_generation_eval.py`](eval/run_generation_eval.py) are ready once a free-tier key is provided).  
+> **Current Status:** **P0–P2 Merged on `main`; P3 Live Groq Evaluation (`35 / 40` Requests) & Neon DB Migration Complete — PR `#6` Pending Final Review**  
+> **Live Public URL:** *Pending Final Cloud App Rollout* (Neon Free PostgreSQL `tutorgpt-prod` is provisioned and migrated at `0003_p1c_conversations (head)`; Qdrant Cloud, private HF Docker Space, and Vercel Hobby remain staged per [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) with **`$0` billing preserved**).  
+> **Live Groq Evaluation:** **Measured** (`openai/gpt-oss-20b` + real `FastEmbed`: `1` capability probe + `16` `dev` + `16` untouched `held_out` = `35 / 40` HTTP attempts; held-out `1.000` verified citations, `0.769` lexical / `13/13` human-verified answers, `0` isolation/stale violations — full numbers & failure cases in [`docs/EVALUATION.md`](docs/EVALUATION.md)).  
 > **Repository Visibility & License:** `Arulpathi/tutor-gpt-rag` and `Arulpathi/TutorGPT` remain **Private**; no open-source license file has been selected yet pending final ownership/dependency review.
 
 ---
@@ -39,9 +39,11 @@
   - Hardened Same-Origin Next.js Route Handlers (`/api/v1/[...path]`, `/api/health`, `/api/demo`) preserving production `Secure` + `HttpOnly` cookies (never trusting `X-Forwarded-Proto`), streaming body/response caps (`4 KB`/`64 KB`/`4.25 MB` & `4 MB` aligned to Vercel Hobby), cold-start-safe timeouts (`25s`–`75s`), `Cache-Control: no-store`, tracked `frontend/samples/*.pdf` + `outputFileTracingIncludes`, SHA-256 demo deduplication, and fail-closed production invariants (`PROXY_SHARED_SECRET`, authenticated Qdrant `/collections` readiness, `PUBLIC_DEMO_ONLY_MODE=true` default disabling arbitrary public uploads while running the 4 synthetic PDFs interactively)
   - One-click session-isolated synthetic demo onboarding (`POST /api/demo`), PDF upload progress + dynamic limit & public-demo restriction banner (`session.max_upload_bytes`, `session.public_demo_only`), lifecycle badges (`OCR_REQUIRED` clarity), explicit external-processing consent gate, retrieval-only search mode, compact diagnostics, and canonical Citation Evidence Drawer with immediate deletion invalidation
   - Production non-root `frontend/Dockerfile`, UID `1000` HF Space-compatible `Dockerfile` + [`deploy/huggingface/README.md`](deploy/huggingface/README.md) + [`frontend/vercel.json`](frontend/vercel.json), committed sanitized [`.env.production.example`](.env.production.example) & [`frontend/.env.production.example`](frontend/.env.production.example), Vitest/RTL tests (`23` tests across `7` files), Playwright mocked UI E2E (`1`), and expanded Playwright real-stack E2E (`1`)
-- **Pending User Gates / Post-V1:**
-  - User `GROQ_API_KEY` configuration -> run 1-call `verify_groq_capability.py --execute` + `eval/run_generation_eval.py --mode live` (`<= 40` HTTP calls)
-  - User free-tier cloud setup approval (`Vercel Hobby` + `HF Docker Space`/`>=1 GB` host + `Neon` + `Qdrant Cloud` per [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md))
+- **Completed in P3 Verification:**
+  - Live Groq capability probe (`1` HTTP request) + live `dev` (`17` HTTP requests) + untouched live `held_out` (`17` HTTP requests) totaling `35 / 40` external attempts, plus offline `FakeLLMProvider` harness results saved cleanly in [`eval/results/`](eval/results)
+  - Neon Free PostgreSQL (`tutorgpt-prod`, branch `production`) provisioned and migrated cleanly (`alembic upgrade head` -> `0003_p1c_conversations (head)`)
+- **Remaining Rollout Gates / Post-V1:**
+  - Qdrant Cloud Free cluster + private HF Docker Space (`backend/`) + Vercel Hobby (`frontend/`) provisioning once PR `#6` is approved and merged (`docs/DEPLOYMENT.md`)
   - Optional post-V1 OCR (`pytesseract`) and DOCX / Markdown ingestion
 
 ---

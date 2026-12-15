@@ -506,3 +506,81 @@ def test_serialized_context_budget_delimiter_long_filename_and_repair_overflow()
             safety_margin_tokens=200,
         )
     assert exc_info.value.error_code == "PROMPT_CONTEXT_EXCEEDED"
+
+
+def test_quote_verification_handles_unicode_typographic_hyphens_and_spaces(tmp_path: Path) -> None:
+    db_path = tmp_path / "unicode_quotes.db"
+    settings = Settings(app_env="test", database_url=f"sqlite:///{db_path}")
+    engine = build_db_engine(settings)
+    Base.metadata.create_all(bind=engine)
+    factory = build_session_factory(engine)
+    with factory() as db:
+        session_row, _ = create_new_session(db, settings)
+        doc = DocumentRecord(
+            session_id=session_row.id,
+            filename="cs204_lecture_notes.pdf",
+            content_type="application/pdf",
+            content_sha256="b" * 64,
+            file_size_bytes=512,
+            page_count=1,
+            extracted_char_count=45,
+            chunk_count=1,
+            indexed_chunk_count=1,
+            indexing_generation=1,
+            embedding_model="fake-bge-small",
+            embedding_version="test-v1",
+            status="ready",
+        )
+        db.add(doc)
+        db.flush()
+        chunk = DocumentChunkRecord(
+            document_id=doc.id,
+            page_number=1,
+            chunk_index=0,
+            chunk_uid="p1_c0",
+            text="Week 1 uses page-aware chunking at 25 MB max.",
+            token_count=12,
+            char_start=0,
+            char_end=45,
+        )
+        db.add(chunk)
+        db.commit()
+
+        raw = json.dumps(
+            {
+                "status": "answered",
+                "segments": [
+                    {
+                        "claim": "Week 1 uses page-aware chunking with a 25 MB cap.",
+                        "citations": [
+                            {
+                                "evidence_id": "E1",
+                                # LLM-emitted narrow NBSP (\u202f) and non-breaking hyphen (\u2011)
+                                "quote": (
+                                    "Week\u202f1 uses page\u2011aware chunking at 25\u202fMB max."
+                                ),
+                            }
+                        ],
+                    }
+                ],
+            }
+        )
+        parsed, err = validate_structured_json(raw)
+        assert err is None and parsed is not None
+        verified = verify_citations_and_evidence(
+            db,
+            structured=parsed,
+            supplied_evidence=[
+                BudgetedEvidenceItem(
+                    evidence_id="E1",
+                    item=_item(doc.id, chunk.id, chunk.text),
+                    estimated_tokens=20,
+                )
+            ],
+            session_id=session_row.id,
+            expected_embedding_model="fake-bge-small",
+            expected_embedding_version="test-v1",
+        )
+        assert verified.citations_verified is True
+        assert verified.answer_status == "answered"
+    engine.dispose()

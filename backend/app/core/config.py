@@ -121,7 +121,7 @@ class Settings(BaseSettings):
     groq_base_url: str = Field(default="https://api.groq.com/openai/v1", min_length=1)
     groq_model: str = Field(default="openai/gpt-oss-20b", min_length=1)
     groq_temperature: float = Field(default=0.1, ge=0.0, le=1.0)
-    groq_max_output_tokens: int = Field(default=700, ge=64, le=4096)
+    groq_max_output_tokens: int = Field(default=1200, ge=64, le=4096)
     groq_timeout_seconds: float = Field(default=15.0, gt=0.5, le=120.0)
     groq_max_retries: int = Field(default=1, ge=0, le=3)
     llm_max_concurrent_requests: int = Field(default=4, ge=1, le=32)

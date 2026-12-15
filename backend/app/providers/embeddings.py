@@ -128,6 +128,7 @@ class FastEmbedEmbeddingProvider(EmbeddingProvider):
                         repo_id=self.onnx_repo,
                         revision=self.onnx_revision,
                         cache_dir=self.cache_dir,
+                        token=False,
                     )
                     kwargs["specific_model_path"] = pinned_dir
                     kwargs["local_files_only"] = True

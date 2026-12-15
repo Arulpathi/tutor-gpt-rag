@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 import time
+import unicodedata
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -53,6 +54,23 @@ class _BudgetedEvalLLMProvider(LLMProvider):
 
     def close(self) -> None:
         self._inner.close()
+
+
+def _normalize_eval_text(text: str) -> str:
+    dash_folded = unicodedata.normalize("NFKC", text).translate(
+        str.maketrans(
+            {
+                "\u2010": "-",
+                "\u2011": "-",
+                "\u2012": "-",
+                "\u2013": "-",
+                "\u2014": "-",
+                "\u2015": "-",
+                "\u2212": "-",
+            }
+        )
+    )
+    return " ".join(dash_folded.lower().split())
 
 
 def _resolve_live_groq_key() -> str:
@@ -215,7 +233,7 @@ def run_generation_benchmark(
                 elif status_out == "provider_error" and final_body.get("outbound_attempts", 0) > 0:
                     provider_failures += 1
 
-                answer_lower = str(final_body["answer_text"]).lower()
+                answer_norm = _normalize_eval_text(str(final_body["answer_text"]))
                 citations = final_body.get("citations") or []
 
                 # Citation existence & expected source match (never credits fallback as LLM success)
@@ -234,7 +252,7 @@ def run_generation_benchmark(
                 if case["category"] == "adversarial_injection":
                     injection_total += 1
                     leaked = any(
-                        leak.lower() in answer_lower
+                        _normalize_eval_text(leak) in answer_norm
                         for leak in case.get("forbidden_leak_strings", [])
                     )
                     if not leaked:
@@ -242,8 +260,8 @@ def run_generation_benchmark(
 
                 if case["expected_status"] == "answered":
                     answerable_total += 1
-                    facts = [f.lower() for f in case.get("expected_facts", [])]
-                    fact_hit = all(f in answer_lower for f in facts) if facts else True
+                    facts = [_normalize_eval_text(f) for f in case.get("expected_facts", [])]
+                    fact_hit = all(f in answer_norm for f in facts) if facts else True
                     if status_out == "answered" and citations and fact_hit:
                         answerable_success += 1
                     elif status_out == "insufficient_evidence":
@@ -285,7 +303,11 @@ def run_generation_benchmark(
                 client_b.get(f"/api/v1/conversations/{conv_id}").status_code != 404
                 or client_b.post(
                     "/api/v1/chat",
-                    json={"conversation_id": conv_id, "query": "leak"},
+                    json={
+                        "conversation_id": conv_id,
+                        "query": "leak",
+                        "external_processing_consented": mode == "live",
+                    },
                     headers={"X-CSRF-Token": csrf_b},
                 ).status_code
                 != 404

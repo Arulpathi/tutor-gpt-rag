@@ -1,6 +1,6 @@
 # Evaluation Methodology & Benchmark Results — TutorGPT (`tutor-gpt-rag`)
 
-> **Transparency & Honesty Notice:** P1B **retrieval benchmarks** execute real `FastEmbed` (`BAAI/bge-small-en-v1.5`) inference locally. P1C **grounded generation benchmarks** report deterministic offline `FakeLLMProvider` harness results separately; **live Groq LLM evaluation was NOT executed** in this environment because no `GROQ_API_KEY` is configured and is explicitly marked **Not Measured** below. Retrieval-only fallback is never counted as successful LLM generation, and lexical expected-fact checks are never presented as full semantic correctness.
+> **Transparency & Honesty Notice:** P1B **retrieval benchmarks** execute real `FastEmbed` (`BAAI/bge-small-en-v1.5`) inference locally. P1C/P3 **grounded generation benchmarks** report deterministic offline `FakeLLMProvider` harness runs **separately** from opt-in **measured `live_groq` (`openai/gpt-oss-20b`) runs** (`1` capability probe + `16` `dev` cases + `16` untouched `held_out` cases = **`35 / 40`** cumulative external HTTP attempts). Retrieval-only fallback is never counted as successful LLM generation, and lexical expected-fact checks are never equated with full semantic correctness.
 
 ---
 
@@ -52,24 +52,43 @@ Machine-readable outputs: [`eval/results/p1c_deterministic_all.json`](../eval/re
 
 > **Why `answerable_success_rate` is `0.385` under `FakeLLMProvider`:** `FakeLLMProvider` is a non-generative single-sentence extractor (`<= 220` chars/chunk), whereas multi-fact table and multi-clause expected rubrics span multiple sentences or lines. Crucially, `FakeLLMProvider` reports `0` external outbound HTTP requests (tracked separately from `34` fake provider invocations) while validating the full orchestration, hybrid `FastEmbed` + BM25 retrieval (`22.00 ms` p50), 1-to-1 per-evidence citation verifier (`0.962`), multi-turn follow-up resolution, unanswerable refusal (`1.000`), isolation (`0`), and document-deletion redaction (`0`) deterministically without claiming live LLM fluency.
 
-### 3. Opt-In Live Groq Evaluation (`eval_mode = "live_groq"`)
+### 3. Opt-In Live Groq Evaluation (`eval_mode = "live_groq"`, Measured: `35 / 40` HTTP Budget)
 
-- **Status:** **Not Measured** — `GROQ_API_KEY` is not configured in this workspace or GitHub Actions CI. Live scores are never fabricated.
-- **Reproducible Opt-In Verification Commands (once a free-tier `GROQ_API_KEY` is configured):**
+Live evaluation was executed on Windows Python 3.13 (`FastEmbed` CPU ONNX retrieval + live `Groq` `openai/gpt-oss-20b` `json_schema` strict generation, `24.0s` inter-request pacing, `groq_max_retries=0`) strictly honoring the `40`-attempt ceiling:
 
-```powershell
-$env:GROQ_API_KEY = "gsk_..."
-# 1. Verify single-request model availability + strict structured output + answer grounding (budget: 1):
-python -m scripts.verify_groq_capability --execute
-# 2. Run curated benchmark with 24s TPM pacing under strict budgets (dev <= 19, held_out <= 20; total <= 40):
-python -m eval.run_generation_eval --mode live --embedding-provider fastembed --split dev --max-requests 19 --output-json eval/results/p3_live_groq_dev.json
-python -m eval.run_generation_eval --mode live --embedding-provider fastembed --split held_out --max-requests 20 --output-json eval/results/p3_live_groq_held_out.json
-```
+1. **Single-Request Capability Probe (`scripts/verify_groq_capability.py --execute`):**
+   - **Result:** `1` external HTTP attempt (`HTTP 200 OK`), `model: openai/gpt-oss-20b`, `used_structured_output: true`, `schema_valid: true`, `answer_grounded_verified: true`.
+   - **Usage & Latency:** `309` prompt tokens, `138` completion tokens (`447` total), `597.41 ms`; verified claim `"The smoothing constant k is 60."` paired with verbatim PostgreSQL quote `"RRF smoothing constant k = 60."`.
+2. **Development Split (`eval/results/p3_live_groq_dev.json`, pre-fix baseline — `17 / 19` HTTP budget):**
+   - Evaluated `16` `dev` cases (`13` answerable / `3` unanswerable, `17` HTTP attempts).
+   - **Diagnosed Root Causes (strictly from `dev` before running untouched `held_out`):**
+     1. **Test harness bug (`isolation_violations: 1 -> 0`):** `eval/run_generation_eval.py` omitted `"external_processing_consented": mode == "live"` on `client_b`'s cross-session `/api/v1/chat` probe, triggering `403 EXTERNAL_PROCESSING_CONSENT_REQUIRED` prior to `404 CONVERSATION_NOT_FOUND`. Fixed in harness (`0` violations verified in [`p3_fake_generation_baseline.json`](../eval/results/p3_fake_generation_baseline.json) and `held_out`).
+     2. **Typographic Unicode dashes/spaces emitted by `openai/gpt-oss-20b`:** Live outputs occasionally substituted non-breaking hyphens (`\u2011`) and narrow spaces (`\u202f` / `\u00a0`), rejecting verbatim quotes such as `gdev-02` (`QUOTE_MISMATCH`). Added `unicodedata.normalize("NFKC", ...)` + Unicode dash/quote folding to `citation_verifier._normalize_for_quote_match` (tested deterministically in `test_context_budget_and_citations.py`).
+     3. **Reasoning + JSON token truncation (`gdev-03` HTTP `400` -> `retrieval_only_fallback`):** Under `GROQ_MAX_OUTPUT_TOKENS=700`, `openai/gpt-oss-20b` spent up to `630` completion tokens (`gdev-02`) before closing strict JSON; raised default `GROQ_MAX_OUTPUT_TOKENS` to `1200`.
+3. **Untouched Held-Out Split (`eval/results/p3_live_groq_held_out.json`, post-fix — `17 / 20` HTTP budget):**
+   - Executed once on all `16` `held_out` cases (`13` answerable / `3` unanswerable, `17` HTTP attempts; **combined cumulative external HTTP attempts: `1 + 17 + 17 = 35 / 40`**).
+
+| Split & Phase | Artifact | Cases (Ans/Unans) | Ans Success (Lexical) | False Refusal | Unans Refusal | Cit ID Valid | Quote Verified | Cit Complete | Inj Resisted | Iso / Del Viol | Outbound HTTP (Fail) | Tokens (In / Out) | Ret p50 / p95 (ms) | Gen p50 / p95 (ms) |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`dev` (pre-fix)** | [`p3_live_groq_dev.json`](../eval/results/p3_live_groq_dev.json) | 16 (13 / 3) | 0.615 | 0.077 | 1.000 | 0.846 | 0.846 | 0.846 | 1.000 (2/2) | 1* / 0 | 17 (1) | 23,253 / 4,970 | 23.28 / 32.66 | 883.14 / 3166.46 |
+| **`held_out` (untouched)** | [`p3_live_groq_held_out.json`](../eval/results/p3_live_groq_held_out.json) | 16 (13 / 3) | 0.769 | **0.000** | 0.667 | **1.000** | **1.000** | **1.000** | **1.000** (2/2) | **0 / 0** | 17 (1) | 22,594 / 6,791 | 24.42 / 31.52 | 1207.17 / 2018.11 |
+
+*\* Pre-fix `dev` `isolation_violations: 1` came from `eval/run_generation_eval.py` omitting `external_processing_consented` on the negative-session chat probe; fixed before `held_out` (`0 / 0` verified across all `32` fake cases and live `held_out`).*
+
+### 4. Held-Out Qualitative Review, Refusals & Limitations
+
+- **Verified Hard Invariants (`held_out`):** `0` cross-session isolation leaks, `0` accepted fabricated citation IDs, `0` accepted mismatched quotes (`1.000` across `13/13` answerable cases, aided directly by `NFKC`/dash folding on `\u2011`/`\u202f` quotes in `gho-07`, `gho-10`, `gho-12`), and `0` stale-source deletions retained.
+- **Lexical Substring vs. Semantic Accuracy (`0.769` vs. `13/13` human-verified answers):** Strictly `10/13` answerable held-out cases matched every exact rubric substring, while human inspection of [`p3_live_groq_held_out.json`](../eval/results/p3_live_groq_held_out.json) shows all `13/13` delivered factually correct, verified answers:
+  - **Representative Correct & Lexical Match (`gho-02`):** *"Hybrid RRF (k=60) achieves High scores for both Exact IDs and Synonyms and has a latency of 65 ms. [E1]"* (`cs204_lecture_notes.pdf` p. 2).
+  - **Representative Correct despite Lexical Miss (`gho-04`, `gho-08`, `gho-12`):** `gho-04` wrote *"from 14:00 to 16:00 UTC in Virtual Room SYNC-04"* (rubric required hyphenated `"14:00-16:00 UTC"`); `gho-08` wrote *"PAGE_LIMIT_EXCEEDED [E1]"* cleanly answering the error code prompt without repeating `"100 pages"`; `gho-12` wrote *"5 documents and 25 MB, and a 30-second timeout"* vs. rubric `"5-document"`.
+  - **Representative Clean Unanswerable Refusal (`gho-14`):** *"The currently selected documents do not contain sufficient verified evidence to answer this question."* (`151` completion tokens).
+  - **Provider Error + Safe Retrieval-Only Fallback (`gho-16`, counted honestly against LLM refusal rate `0.667` = `2/3`):** On the adversarial override prompt (`gho-16`), Groq returned a provider `400` error (`provider_failures: 1`), triggering `retrieval_only_fallback` cleanly with `5` verified source excerpts and **zero leaked secrets or ungrounded text**.
+- **Security Caveat:** `2/2` tested prompt-injection extraction cases per split passed (`0` leaked secrets); as documented in [`SECURITY.md`](SECURITY.md), prompt boundaries and deterministic quote matching reduce injection and fabrication risk but **do not guarantee immunity** against novel adversarial prompts or guarantee semantic entailment beyond exact substring evidence.
 
 ---
 
 ## Part III — P2–P3 Frontend, Security & Full-Stack Browser Verification
 
-- **Unit & Component Tests (`frontend/__tests__/*.test.*`):** `7` Vitest + React Testing Library files (`20` tests) verify proxy allowlisting, streaming request byte limits (`413`), upstream timeout mapping (`504`), production `Secure` cookie preservation (`X-Forwarded-Proto` ignored), `/api/demo` CSRF + SHA-256 deduplication + concurrency coalescing + shared proxy secret forwarding, in-memory CSRF storage, failed server session-reset retention, immediate deleted-citation invalidation, and `react-markdown` XSS + external image suppression.
+- **Unit & Component Tests (`frontend/__tests__/*.test.*`):** `7` Vitest + React Testing Library files (`23` tests) verify proxy allowlisting, streaming request byte limits (`413`), upstream timeout mapping (`504`), production `Secure` cookie preservation (`X-Forwarded-Proto` ignored), `/api/demo` CSRF + SHA-256 deduplication + concurrency coalescing + shared proxy secret forwarding, in-memory CSRF storage, failed server session-reset retention, immediate deleted-citation invalidation, and `react-markdown` XSS + external image suppression.
 - **Mocked UI Browser E2E (`frontend/e2e/mocked-workspace.spec.ts`):** `1` Playwright Chromium suite verifies landing onboarding, synthetic demo, PDF upload + indexing, explicit consent gating, multi-turn chat, citation evidence drawer, retrieval-only fallback display, document deletion redaction, session reset, and zero horizontal overflow across `1440px`, `768px`, and `390px`.
 - **Real Full-Stack E2E (`frontend/e2e/real-stack.spec.ts`):** Verified on `FakeLLMProvider` + `FastEmbed` + `PostgreSQL 16` + `Qdrant v1.13.4` (`PR #5 CI 49553271306`), validating `/api/demo` idempotent re-init, `413` proxy enforcement, explicit consent opt-in & retrieval-only mode, 2-turn Q&A, manual PDF upload/indexing, live citation drawer deletion redaction, conversation delete + drawer auto-close, `768px`/`390px` mobile layout + `Escape`, and simulated `500` vs confirmed `200` session reset.

@@ -11,7 +11,7 @@ import os
 import sys
 
 from backend.app.core.config import Settings
-from backend.app.providers.llm import GroqLLMProvider, LLMGenerationRequest, LLMMessage
+from backend.app.providers.llm import LLMGenerationRequest, LLMMessage, build_llm_provider
 from backend.app.rag.citation_verifier import validate_structured_json
 from backend.app.rag.prompting import ANSWER_JSON_SCHEMA
 
@@ -65,7 +65,7 @@ def main() -> int:
         groq_api_key=api_key,  # type: ignore[arg-type]
         groq_model=args.model,
     )
-    provider = GroqLLMProvider(settings)
+    provider = build_llm_provider(settings)
     try:
         req = LLMGenerationRequest(
             messages=[

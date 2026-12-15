@@ -1,7 +1,7 @@
 # Deployment Architecture & Free-First Hosting Guide — TutorGPT (`tutor-gpt-rag`)
 
-> **Deployment Status:** **Verified Locally & in Full-Stack CI — Not Yet Cloud Deployed (`$0` Billing Preserved)**  
-> Production environment templates (`.env.production.example`, `frontend/.env.production.example`), portable container packaging (`Dockerfile`, `frontend/Dockerfile`), and BFF-to-backend shared secret enforcement (`PROXY_SHARED_SECRET`) are implemented and ready. Cloud rollout awaits user credential configuration (`GROQ_API_KEY`, Neon, Qdrant Cloud, Vercel, HF Docker Space eligibility check) — **no paid services or billing accounts are enabled**.
+> **Deployment Status:** **Live Evaluation & Neon PostgreSQL Schema Verified — Cloud App Hosting Awaits Final Provisioning (`$0` Billing Preserved)**  
+> Live Groq evaluation (`35 / 40` HTTP calls) and Neon Free PostgreSQL (`tutorgpt-prod`, Alembic `0003_p1c_conversations (head)`) are verified. Production environment templates (`.env.production.example`, `frontend/.env.production.example`), portable container packaging (`Dockerfile`, `frontend/Dockerfile`), and BFF-to-backend shared secret enforcement (`PROXY_SHARED_SECRET`) are ready; remaining rollout steps cover Qdrant Cloud Free, private Hugging Face Docker Space, and Vercel Hobby — **no paid services or billing accounts are enabled**.
 
 ---
 
@@ -40,7 +40,7 @@
 
 6. **Groq Free-Tier API (`openai/gpt-oss-20b`)**
    - **Limits:** `30 RPM`, `1,000 RPD`, **`8,000 TPM`**, `200,000 TPD` (org-wide per model).
-   - **Budgeting Implication:** Default prompt ceiling (`3,000` evidence tokens + `6` history turns + system/schema + `700` output tokens) uses ~`2,500–4,200` tokens per chat turn, giving an effective ceiling of `~2` full turns/minute on `openai/gpt-oss-20b` under free-tier `8,000 TPM`. Lower `CHAT_EVIDENCE_MAX_TOKENS` (e.g., `2000`) if multi-user concurrent demos trigger `429`.
+   - **Budgeting Implication:** Default prompt ceiling (`3,000` evidence tokens + `6` history turns + system/schema + `1,200` output tokens headroom for `openai/gpt-oss-20b` reasoning + JSON) uses ~`2,500–4,200` tokens per chat turn, giving an effective ceiling of `~2` full turns/minute on `openai/gpt-oss-20b` under free-tier `8,000 TPM`. Lower `CHAT_EVIDENCE_MAX_TOKENS` (e.g., `2000`) if multi-user concurrent demos trigger `429`.
 
 ---
 
@@ -55,13 +55,8 @@
 
 ## 4. Step-by-Step Zero-Cost Production Deployment Runbook
 
-1. **Provision Neon PostgreSQL (Free):**
-   - Create project -> copy pooled/direct TLS connection string (`postgres://...?sslmode=require`).
-   - Run Alembic schema migration from a verified Python 3.12 shell (never from public browser traffic):
-     ```powershell
-     $env:DATABASE_URL = "postgresql://USER:PASSWORD@ep-your-project.us-east-2.aws.neon.tech/neondb?sslmode=require"
-     alembic upgrade head
-     ```
+1. **Neon PostgreSQL (Free) — Completed for `tutorgpt-prod`:**
+   - Project `fragrant-sunset-32060419` (`production` branch) provisioned via Neon CLI; `alembic upgrade head` applied cleanly and `alembic current` verified at **`0003_p1c_conversations (head)`** (`pg_tls` enabled). (Never run schema migrations from public browser traffic.)
 2. **Provision Qdrant Cloud Free Cluster:**
    - Create `1 GB` cluster -> note HTTPS `:6333` cluster URL and generate a cluster API key.
    - Note: First indexing or collection check initializes `tutorgpt_chunks` (`384d`, Cosine) safely without overwriting mismatched schemas.
