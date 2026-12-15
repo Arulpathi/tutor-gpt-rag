@@ -1,8 +1,9 @@
 # Project Progress — TutorGPT (`tutor-gpt-rag`)
 
-**Current Phase:** P1B Implemented (`feature/p1b-embeddings-hybrid-retrieval`, Pending Review)  
+**Current Phase:** P1B Merged — Starting **P1C: Grounded LLM Generation & Citations**  
 **Merged P0 PR #1 (`main`):** [`9f601d6`](https://github.com/Arulpathi/tutor-gpt-rag/commit/9f601d6f96b191edcdcc7dfc377ac76ee68973ec) ([CI Run `49356403916`](https://github.com/Arulpathi/tutor-gpt-rag/actions/runs/49356403916))  
 **Merged P1A PR #2 (`main`):** [`3a12cda`](https://github.com/Arulpathi/tutor-gpt-rag/commit/3a12cdaf13bbaa698b9eba67097d07eb9eb56a9f) ([CI Run `49474497995`](https://github.com/Arulpathi/tutor-gpt-rag/actions/runs/49474497995))  
+**Merged P1B PR #3 (`main`):** [`5825d16`](https://github.com/Arulpathi/tutor-gpt-rag/commit/5825d162c66de4238042cffc011dacf6bfeb0760) ([CI Run `49483991323`](https://github.com/Arulpathi/tutor-gpt-rag/actions/runs/49483991323))  
 **Original Repo Status:** `Arulpathi/TutorGPT` verified `PRIVATE` (`forkCount: 0`, `stargazerCount: 0`)
 
 ---
@@ -20,7 +21,7 @@
 - [x] **PostgreSQL & Alembic (`0001`):** `sessions`, `documents`, `document_chunks` with UUID PKs, `ON DELETE CASCADE`, session-scoped `content_sha256` uniqueness, and atomic `FOR UPDATE` quota enforcement.
 - [x] **Isolated PDF Parsing & Chunking:** Early `413` ASGI multipart guard, streaming temp writes with guaranteed cleanup, subprocess `pypdf` (`30s` kill timeout, scanned `OCR_REQUIRED` rejection), and deterministic `384`/`64`-token page-aware chunking.
 
-### P1B — Embeddings, Qdrant Vector Indexing & Hybrid RRF Retrieval (Pending Review)
+### P1B — Embeddings, Qdrant Vector Indexing & Hybrid RRF Retrieval (Merged)
 
 - [x] **Modular `EmbeddingProvider` (`backend/app/providers/embeddings.py`):** Lazy CPU ONNX `FastEmbedEmbeddingProvider` (`BAAI/bge-small-en-v1.5` @ `5c38ec7c405ec4b44b94cc5a9bb96e735b38267a`, `Qdrant/bge-small-en-v1.5-onnx-Q`, `dim=384`, batch `16`, non-double-prefixed query instruction, `<= 512` token check, L2 normalization) + deterministic `FakeEmbeddingProvider` for offline CI. Zero network/downloads on import.
 - [x] **Qdrant Abstraction (`backend/app/storage/vector_store.py`):** Remote HTTP, Compose, and `:memory:` modes; `384d` cosine compatibility validation (never silently deletes mismatched collections); deterministic `uuid5` point IDs; minimal metadata payload with zero duplicated raw chunk text; remote `KEYWORD` payload indexes on `session_id` and `document_id`.
