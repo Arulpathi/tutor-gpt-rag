@@ -64,7 +64,7 @@ describe("ChatWorkspace states, XSS prevention, duplicate guard, and EvidenceDra
         sequence_number: 2,
         role: "assistant",
         content:
-          'RRF uses **k = 60**. <script>window.__xss=true</script> [click](javascript:alert(1))',
+          'RRF uses **k = 60**. ![tracking-pixel](https://evil.example/leak.png) <script>window.__xss=true</script> [click](javascript:alert(1))',
         selected_document_ids: [],
         answer_status: "answered",
         citations: [ACTIVE_CITATION],
@@ -115,10 +115,11 @@ describe("ChatWorkspace states, XSS prevention, duplicate guard, and EvidenceDra
       />,
     );
 
-    // Zero <script> or <img> elements executed in DOM
+    // Zero <script> or <img> elements executed in DOM (external markdown images blocked)
     expect(container.querySelector("script")).toBeNull();
     expect(container.querySelector("img")).toBeNull();
     expect(container.querySelector('a[href^="javascript:"]')).toBeNull();
+    expect(screen.getByText(/External image blocked: tracking-pixel/i)).toBeInTheDocument();
 
     expect(screen.getByText("Simulated Fake Provider")).toBeInTheDocument();
     expect(screen.getByText("Redacted (Source Deleted)")).toBeInTheDocument();

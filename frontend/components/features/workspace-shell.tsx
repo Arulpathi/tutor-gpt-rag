@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Menu, PanelRight, X } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, Button } from "@/components/ui/primitives";
@@ -15,6 +15,7 @@ import {
   apiClient,
   ApiClientError,
   mapFriendlyErrorMessage,
+  setInMemoryCsrfToken,
 } from "@/lib/api/client";
 import type {
   ChatResponse,
@@ -37,8 +38,13 @@ export function WorkspaceShell() {
   const [bootstrapped, setBootstrapped] = useState(false);
   const [hasSession, setHasSession] = useState(false);
   const [landingError, setLandingError] = useState<string | null>(null);
+  const [landingNotice, setLandingNotice] = useState<string | null>(null);
   const [demoLoading, setDemoLoading] = useState(false);
   const [blankLoading, setBlankLoading] = useState(false);
+
+  const sessionGenerationRef = useRef(0);
+  const deletedDocIdsRef = useRef(new Set<string>());
+  const deletedConvIdsRef = useRef(new Set<string>());
 
   const [selectedDocIds, setSelectedDocIds] = useState<string[]>([]);
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
@@ -122,10 +128,50 @@ export function WorkspaceShell() {
     ]);
   };
 
+  useEffect(() => {
+    if (!mobileSidebarOpen && !evidenceOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMobileSidebarOpen(false);
+        setEvidenceOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mobileSidebarOpen, evidenceOpen]);
+
+  const clearLocalSessionState = async (notice: string | null) => {
+    sessionGenerationRef.current += 1;
+    deletedDocIdsRef.current.clear();
+    deletedConvIdsRef.current.clear();
+    setInMemoryCsrfToken(null);
+    await queryClient.cancelQueries();
+    queryClient.clear();
+    setHasSession(false);
+    setActiveConvId(null);
+    setSelectedDocIds([]);
+    setDrawerCitations([]);
+    setSelectedEvidenceId(null);
+    setRetrievalOnlyResults([]);
+    setExternalConsented(false);
+    setConsentDialogOpen(false);
+    setPendingConsentQuery(null);
+    setChatError(null);
+    setLastFailedQuery(null);
+    setMobileSidebarOpen(false);
+    setEvidenceOpen(false);
+    setLandingError(null);
+    setLandingNotice(notice);
+  };
+
   const handleStartBlank = async () => {
     setLandingError(null);
+    setLandingNotice(null);
     setBlankLoading(true);
     try {
+      sessionGenerationRef.current += 1;
+      deletedDocIdsRef.current.clear();
+      deletedConvIdsRef.current.clear();
       await apiClient.createSession();
       setHasSession(true);
       await queryClient.invalidateQueries();
@@ -138,8 +184,14 @@ export function WorkspaceShell() {
 
   const handleStartDemo = async () => {
     setLandingError(null);
+    setLandingNotice(null);
     setDemoLoading(true);
     try {
+      if (!hasSession) {
+        sessionGenerationRef.current += 1;
+        deletedDocIdsRef.current.clear();
+        deletedConvIdsRef.current.clear();
+      }
       const result = await apiClient.initDemo();
       setSampleQuestions(result.sample_questions);
       setHasSession(true);
@@ -154,18 +206,20 @@ export function WorkspaceShell() {
   const handleResetSession = async () => {
     try {
       await apiClient.deleteCurrentSession();
-    } catch {
-      // Clear local state cleanly even if backend session already expired
+      await clearLocalSessionState(
+        "Session and associated server data were permanently deleted.",
+      );
+    } catch (err) {
+      if (err instanceof ApiClientError && err.isSessionExpired) {
+        await clearLocalSessionState(
+          "Your server session had already expired; local workspace state was cleared.",
+        );
+        return;
+      }
+      throw new Error(
+        "Failed to delete server session data. Your workspace data may still exist — please retry.",
+      );
     }
-    setHasSession(false);
-    setActiveConvId(null);
-    setSelectedDocIds([]);
-    setDrawerCitations([]);
-    setSelectedEvidenceId(null);
-    setRetrievalOnlyResults([]);
-    setExternalConsented(false);
-    setChatError(null);
-    queryClient.clear();
   };
 
   const handleUploadFile = async (file: File, onProgress: (pct: number) => void) => {
@@ -204,7 +258,18 @@ export function WorkspaceShell() {
 
   const handleDeleteDocument = async (docId: string) => {
     await apiClient.deleteDocument(docId);
+    deletedDocIdsRef.current.add(docId);
+    await queryClient.cancelQueries({ queryKey: ["documents"] });
+    await queryClient.cancelQueries({ queryKey: ["conversation"] });
     setSelectedDocIds((prev) => prev.filter((id) => id !== docId));
+    setDrawerCitations((prev) =>
+      prev.map((cit) =>
+        cit.document_id === docId
+          ? { ...cit, source_deleted: true, excerpt: "[Source document deleted]" }
+          : cit,
+      ),
+    );
+    setRetrievalOnlyResults((prev) => prev.filter((item) => item.document_id !== docId));
     await invalidateWorkspace();
   };
 
@@ -231,17 +296,24 @@ export function WorkspaceShell() {
 
   const handleDeleteConversation = async (id: string) => {
     await apiClient.deleteConversation(id);
+    deletedConvIdsRef.current.add(id);
+    await queryClient.cancelQueries({ queryKey: ["conversation", id] });
     if (activeConvId === id) {
       setActiveConvId(null);
       setDrawerCitations([]);
       setSelectedEvidenceId(null);
+      setEvidenceOpen(false);
     }
     queryClient.removeQueries({ queryKey: ["conversation", id] });
     await queryClient.invalidateQueries({ queryKey: ["conversations"] });
   };
 
   const sendChatMutation = useMutation({
-    mutationFn: async (vars: { queryText: string; consented?: boolean }) => {
+    mutationFn: async (vars: {
+      queryText: string;
+      consented?: boolean;
+      sessionGeneration: number;
+    }) => {
       return apiClient.sendChatTurn({
         conversation_id: activeConvId,
         query: vars.queryText,
@@ -252,13 +324,24 @@ export function WorkspaceShell() {
         allow_retrieval_fallback: true,
       });
     },
-    onSuccess: async (res: ChatResponse) => {
+    onSuccess: async (res: ChatResponse, vars) => {
+      if (sessionGenerationRef.current !== vars.sessionGeneration) {
+        return;
+      }
+      if (deletedConvIdsRef.current.has(res.conversation_id)) {
+        return;
+      }
+      const sanitizedCitations = res.citations.map((cit) =>
+        deletedDocIdsRef.current.has(cit.document_id)
+          ? { ...cit, source_deleted: true, excerpt: "[Source document deleted]" }
+          : cit,
+      );
       setChatError(null);
       setLastFailedQuery(null);
       setActiveConvId(res.conversation_id);
-      if (res.citations.length > 0) {
-        setDrawerCitations(res.citations);
-        setSelectedEvidenceId(res.citations[0].evidence_id);
+      if (sanitizedCitations.length > 0) {
+        setDrawerCitations(sanitizedCitations);
+        setSelectedEvidenceId(sanitizedCitations[0].evidence_id);
       }
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["conversations"] }),
@@ -266,6 +349,9 @@ export function WorkspaceShell() {
       ]);
     },
     onError: (err, vars) => {
+      if (sessionGenerationRef.current !== vars.sessionGeneration) {
+        return;
+      }
       if (err instanceof ApiClientError && err.errorCode === "EXTERNAL_PROCESSING_CONSENT_REQUIRED") {
         setPendingConsentQuery(vars.queryText);
         setConsentDialogOpen(true);
@@ -284,11 +370,16 @@ export function WorkspaceShell() {
     if (sendChatMutation.isPending) return;
     setChatError(null);
     await sendChatMutation
-      .mutateAsync({ queryText, consented: consentedOverride })
+      .mutateAsync({
+        queryText,
+        consented: consentedOverride,
+        sessionGeneration: sessionGenerationRef.current,
+      })
       .catch(() => undefined);
   };
 
   const handleSearchRetrievalOnly = async (queryText: string) => {
+    const capturedGen = sessionGenerationRef.current;
     setChatError(null);
     try {
       const res = await apiClient.searchRetrieval({
@@ -297,11 +388,20 @@ export function WorkspaceShell() {
         retrieval_mode: retrievalMode,
         top_k: 5,
       });
-      setRetrievalOnlyResults(res.results);
+      if (sessionGenerationRef.current !== capturedGen) {
+        return;
+      }
+      const activeResults = res.results.filter(
+        (item) => !deletedDocIdsRef.current.has(item.document_id),
+      );
+      setRetrievalOnlyResults(activeResults);
       setDrawerCitations([]);
       setSelectedEvidenceId(null);
       setEvidenceOpen(true);
     } catch (err) {
+      if (sessionGenerationRef.current !== capturedGen) {
+        return;
+      }
       setChatError({
         message: mapFriendlyErrorMessage(err),
         isSessionExpired: err instanceof ApiClientError && err.isSessionExpired,
@@ -326,6 +426,7 @@ export function WorkspaceShell() {
         demoLoading={demoLoading}
         blankLoading={blankLoading}
         errorMessage={landingError}
+        noticeMessage={landingNotice}
       />
     );
   }

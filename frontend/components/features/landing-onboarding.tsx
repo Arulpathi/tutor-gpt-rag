@@ -11,28 +11,29 @@ export interface LandingOnboardingProps {
   demoLoading: boolean;
   blankLoading: boolean;
   errorMessage: string | null;
+  noticeMessage?: string | null;
 }
 
 const WORKFLOW_STEPS = [
   {
     icon: FileUp,
     title: "1. Upload PDFs",
-    detail: "Validated, isolated digital PDF parsing with 10 MB and 100-page safety bounds.",
+    detail: "Add digital PDFs (up to 10 MB, 100 pages) into your isolated session library.",
   },
   {
     icon: Database,
     title: "2. Index Evidence",
-    detail: "Local 384d FastEmbed ONNX embeddings stored in Qdrant + hybrid BM25 RRF.",
+    detail: "Build semantic and keyword search indexes scoped strictly to your active documents.",
   },
   {
     icon: MessageSquareQuote,
     title: "3. Ask Grounded Questions",
-    detail: "Bounded context budgets, prompt delimiter escaping, and insufficient-evidence refusal.",
+    detail: "Ask multi-turn questions with strict evidence checks and safe refusal when unsupported.",
   },
   {
     icon: BookOpenCheck,
     title: "4. Inspect Source Citations",
-    detail: "Every [E#] badge maps 1-to-1 to canonical PostgreSQL quotes, files, and page numbers.",
+    detail: "Click any [E#] badge to inspect the exact matching filename, page number, and quote.",
   },
 ] as const;
 
@@ -42,6 +43,7 @@ export function LandingOnboarding({
   demoLoading,
   blankLoading,
   errorMessage,
+  noticeMessage,
 }: LandingOnboardingProps) {
   return (
     <div className="min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
@@ -66,14 +68,13 @@ export function LandingOnboarding({
       <main id="main-workspace" tabIndex={-1} className="flex-1 mx-auto w-full max-w-5xl px-4 sm:px-6 py-10 sm:py-14">
         <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 sm:p-10 shadow-xs">
           <div className="max-w-2xl">
-            <Badge tone="neutral">Citation-Verified RAG Architecture</Badge>
+            <Badge tone="neutral">Citation-Grounded Document Workspace</Badge>
             <h1 className="mt-3 text-2xl sm:text-3xl font-semibold tracking-tight">
-              Grounded PDF Q&amp;A with Inspectable Source Provenance
+              Grounded PDF Q&amp;A with Inspectable Source Citations
             </h1>
             <p className="mt-3 text-sm sm:text-base text-[var(--text-secondary)] leading-relaxed">
-              Launch an isolated anonymous session in one click with our synthetic CS204 &amp;
-              Information Retrieval corpus, or start a blank workspace to upload your own
-              non-confidential digital PDFs.
+              Start a private temporary session in one click with our sample CS204 course PDFs,
+              or open a blank workspace to upload your own non-confidential digital PDFs.
             </p>
 
             <div className="mt-6 flex flex-wrap items-center gap-3">
@@ -95,6 +96,15 @@ export function LandingOnboarding({
                 {blankLoading ? "Creating Session..." : "Start Blank Workspace"}
               </Button>
             </div>
+
+            {noticeMessage && !errorMessage && (
+              <div
+                role="status"
+                className="mt-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3.5 py-2.5 text-sm text-[var(--text-primary)]"
+              >
+                {noticeMessage}
+              </div>
+            )}
 
             {errorMessage && (
               <div

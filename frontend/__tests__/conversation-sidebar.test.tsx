@@ -52,4 +52,40 @@ describe("ConversationSidebar deletion and session reset", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reset & Clear All" }));
     await waitFor(() => expect(onReset).toHaveBeenCalledTimes(1));
   });
+
+  it("keeps dialog open with an explicit alert if server session deletion fails", async () => {
+    const onResetFail = vi
+      .fn()
+      .mockRejectedValue(new Error("Failed to delete server session data. Please retry."));
+
+    render(
+      <ConversationSidebar
+        conversations={[]}
+        activeConversationId={null}
+        session={{
+          session_id: "sess-1",
+          expires_at: "2026-12-16T07:00:00Z",
+          csrf_token: "csrf",
+          document_count: 1,
+          storage_used_bytes: 1024,
+          max_documents: 5,
+          max_storage_bytes: 26214400,
+          max_upload_bytes: 10485760,
+        }}
+        onSelectConversation={vi.fn()}
+        onCreateConversation={vi.fn()}
+        onDeleteConversation={vi.fn()}
+        onResetSession={onResetFail}
+        creatingConv={false}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Reset Session & Clear Data/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Reset & Clear All" }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(/Failed to delete server session data/i),
+    );
+    expect(screen.getByText(/Reset anonymous session\?/i)).toBeInTheDocument();
+  });
 });

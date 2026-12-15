@@ -9,12 +9,14 @@ export async function GET() {
     const upstream = await fetch(`${baseUrl}/ready`, {
       method: "GET",
       cache: "no-store",
+      signal: AbortSignal.timeout(5_000),
     });
     const text = await upstream.text();
     return new NextResponse(text, {
       status: upstream.status,
       headers: {
         "Content-Type": upstream.headers.get("content-type") ?? "application/json",
+        "Cache-Control": "no-store",
       },
     });
   } catch {
@@ -24,7 +26,7 @@ export async function GET() {
         error_code: "BACKEND_UNREACHABLE",
         message: "FastAPI backend is unreachable from the frontend proxy.",
       },
-      { status: 503 },
+      { status: 503, headers: { "Cache-Control": "no-store" } },
     );
   }
 }

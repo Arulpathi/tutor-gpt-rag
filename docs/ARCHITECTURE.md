@@ -95,11 +95,11 @@ TutorGPT is a **modular monolith Python 3.12 + FastAPI backend** designed to pai
 
 ## 8. Frontend Architecture & Same-Origin Integration (Implemented P2)
 
-- **Framework & Stack (`frontend/`):** Next.js `15.5.29` App Router, TypeScript (`strict: true`), Tailwind CSS v4, Lucide icons, TanStack Query v5, `react-markdown` + `remark-gfm` (zero raw HTML plugins), and `openapi-typescript` types generated directly from `frontend/openapi.json` (`frontend/lib/api/schema.d.ts`).
+- **Framework & Stack (`frontend/`):** Next.js `16.5.1` App Router, TypeScript (`strict: true`), Tailwind CSS v4, Lucide icons, TanStack Query v5, `react-markdown` + `remark-gfm` (zero raw HTML plugins + external image suppression), and `openapi-typescript` types generated directly from `frontend/openapi.json` (`frontend/lib/api/schema.d.ts`).
 - **Same-Origin BFF Proxy (`app/api/`):**
-  - `app/api/v1/[...path]/route.ts` forwards only strictly allowlisted backend paths (`isAllowedApiPath`) to `BACKEND_INTERNAL_URL`, preserving first-party `HttpOnly` session cookies (`Set-Cookie`), `X-CSRF-Token`, multipart uploads, and structured error responses without SSRF or browser `localStorage` tokens.
-  - `app/api/demo/route.ts` initializes an isolated session on demand and idempotently uploads/indexes the `4` synthetic sample PDFs (`cs204_lecture_notes.pdf`, `cs204_syllabus.pdf`, `cs204_benchmark_guide.pdf`, `untrusted_injection_sample.pdf`).
-  - `app/api/health/route.ts` exposes backend `/ready` checks at `/api/health`.
+  - `app/api/v1/[...path]/route.ts` forwards only strictly allowlisted backend paths (`isAllowedApiPath`) to `BACKEND_INTERNAL_URL`, enforcing streaming request body size caps (`readBoundedRequestBody`), upstream timeouts, `Cache-Control: no-store`, and strict `Set-Cookie` `Secure` preservation (never stripping `Secure` on non-local HTTPS traffic or via `X-Forwarded-Proto`).
+  - `app/api/demo/route.ts` enforces CSRF verification on cookie-bearing sessions, coalesces concurrent initializations per session (`inFlightDemoBySession`), identifies the `4` synthetic sample PDFs (`cs204_lecture_notes.pdf`, `cs204_syllabus.pdf`, `cs204_benchmark_guide.pdf`, `untrusted_injection_sample.pdf`) via SHA-256 content hashes, and bounds new session creation rate.
+  - `app/api/health/route.ts` exposes backend `/ready` checks at `/api/health` with a `5s` timeout.
 - **Workspace Modules (`frontend/components/`):**
   - `LandingOnboarding`: 4-step pipeline overview + one-click demo vs. blank workspace + independent portfolio disclaimer.
   - `DocumentLibrary`: Drag-and-drop/file-picker upload with real `XMLHttpRequest` multipart transfer %, authoritative backend state badges (`uploaded` -> `ready` | `failed`), explicit `OCR_REQUIRED` messaging, retry indexing, and native `<dialog>` delete confirmation.

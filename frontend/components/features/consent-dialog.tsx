@@ -11,8 +11,12 @@ export interface ConsentDialogProps {
   onClose: () => void;
 }
 
-export function ConsentDialog({
-  open,
+export function ConsentDialog(props: ConsentDialogProps) {
+  if (!props.open) return null;
+  return <ConsentDialogInner {...props} />;
+}
+
+function ConsentDialogInner({
   onAccept,
   onUseRetrievalOnly,
   onClose,
@@ -24,26 +28,22 @@ export function ConsentDialog({
 
   useEffect(() => {
     const el = dialogRef.current;
-    if (!el) return;
-    if (open) {
-      setChecked(false);
-      if (!el.open) {
-        if (typeof el.showModal === "function") {
-          el.showModal();
+    if (!el || el.open) return;
+    if (typeof el.showModal === "function") {
+      el.showModal();
+    } else {
+      el.setAttribute("open", "");
+    }
+    return () => {
+      if (el.open) {
+        if (typeof el.close === "function") {
+          el.close();
         } else {
-          el.setAttribute("open", "");
+          el.removeAttribute("open");
         }
       }
-    } else if (el.open) {
-      if (typeof el.close === "function") {
-        el.close();
-      } else {
-        el.removeAttribute("open");
-      }
-    }
-  }, [open]);
-
-  if (!open) return null;
+    };
+  }, []);
 
   return (
     <dialog

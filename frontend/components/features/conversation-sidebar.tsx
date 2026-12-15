@@ -4,7 +4,7 @@ import React, { useState } from "react";
 import { MessageSquare, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { Button, ConfirmDialog } from "@/components/ui/primitives";
 import type { ConversationSummaryResponse, SessionResponse } from "@/lib/api/types";
-import { cn, formatRelativeTime } from "@/lib/utils";
+import { cn, formatExpiryWithTimezone, formatRelativeTime } from "@/lib/utils";
 
 export interface ConversationSidebarProps {
   conversations: ConversationSummaryResponse[];
@@ -31,6 +31,7 @@ export function ConversationSidebar({
     null,
   );
   const [resetOpen, setResetOpen] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const confirmDeleteConv = async () => {
@@ -46,9 +47,16 @@ export function ConversationSidebar({
 
   const confirmResetSession = async () => {
     setBusy(true);
+    setResetError(null);
     try {
       await onResetSession();
       setResetOpen(false);
+    } catch (err) {
+      setResetError(
+        err instanceof Error
+          ? err.message
+          : "Failed to delete server session data. Please retry.",
+      );
     } finally {
       setBusy(false);
     }
@@ -117,15 +125,24 @@ export function ConversationSidebar({
 
       {session && (
         <div className="mt-4 pt-3 border-t border-[var(--border-subtle)] space-y-2 text-[11px] text-[var(--text-secondary)]">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span>Session expires</span>
-            <span className="font-mono">{formatRelativeTime(session.expires_at)}</span>
+            <time
+              dateTime={session.expires_at}
+              title={session.expires_at}
+              className="font-mono text-right"
+            >
+              {formatExpiryWithTimezone(session.expires_at)}
+            </time>
           </div>
           <Button
             variant="ghost"
             size="sm"
             className="w-full justify-start text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
-            onClick={() => setResetOpen(true)}
+            onClick={() => {
+              setResetError(null);
+              setResetOpen(true);
+            }}
           >
             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
             Reset Session &amp; Clear Data
@@ -155,8 +172,12 @@ export function ConversationSidebar({
         confirmLabel="Reset & Clear All"
         destructive
         busy={busy}
+        errorMessage={resetError}
         onConfirm={() => void confirmResetSession()}
-        onCancel={() => setResetOpen(false)}
+        onCancel={() => {
+          setResetError(null);
+          setResetOpen(false);
+        }}
       />
     </section>
   );

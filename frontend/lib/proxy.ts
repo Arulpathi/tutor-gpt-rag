@@ -1,7 +1,15 @@
+import { timingSafeEqual } from "node:crypto";
 import type { NextRequest } from "next/server";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export const MAX_UPLOAD_PROXY_BYTES =
+  Number.parseInt(process.env.PROXY_MAX_UPLOAD_BYTES || "", 10) ||
+  10 * 1024 * 1024 + 262_144; // 10 MB PDF + 256 KB multipart overhead
+export const MAX_JSON_PROXY_BYTES = 64 * 1024; // 64 KB JSON body ceiling
+export const MAX_SESSION_PROXY_BYTES = 4 * 1024;
+export const MAX_RESPONSE_PROXY_BYTES = 16 * 1024 * 1024;
 
 export function getBackendBaseUrl(): string {
   const configured = process.env.BACKEND_INTERNAL_URL?.trim() || "http://127.0.0.1:8000";
@@ -44,18 +52,77 @@ export function isAllowedApiPath(segments: string[]): boolean {
   return false;
 }
 
-export function isHttpsRequest(request: NextRequest): boolean {
-  const forwardedProto = request.headers.get("x-forwarded-proto");
-  if (forwardedProto) {
-    return forwardedProto.split(",")[0].trim().toLowerCase() === "https";
+export function resolveRequestBodyLimit(method: string, segments: string[]): number {
+  const upper = method.toUpperCase();
+  if (upper === "GET" || upper === "HEAD" || upper === "DELETE") {
+    return 0;
   }
-  return request.nextUrl.protocol === "https:";
+  if (segments.length === 1 && segments[0] === "documents" && upper === "POST") {
+    return MAX_UPLOAD_PROXY_BYTES;
+  }
+  if (segments.length === 1 && segments[0] === "sessions" && upper === "POST") {
+    return MAX_SESSION_PROXY_BYTES;
+  }
+  return MAX_JSON_PROXY_BYTES;
+}
+
+export function resolveUpstreamTimeoutMs(method: string, segments: string[]): number {
+  const upper = method.toUpperCase();
+  if (
+    upper === "POST" &&
+    ((segments[0] === "documents" && (segments.length === 1 || segments[2] === "index")) ||
+      segments[0] === "chat")
+  ) {
+    return 30_000;
+  }
+  return 10_000;
+}
+
+export function createUpstreamSignal(
+  requestSignal: AbortSignal | undefined,
+  timeoutMs: number,
+): AbortSignal {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  if (!requestSignal) {
+    return timeoutSignal;
+  }
+  try {
+    return AbortSignal.any([requestSignal, timeoutSignal]);
+  } catch {
+    return timeoutSignal;
+  }
+}
+
+/**
+ * Determine whether insecure HTTP cookies may be stripped for explicit local development only.
+ * Never trusts client-supplied X-Forwarded-Proto headers, and never strips Secure in production
+ * unless ALLOW_INSECURE_LOCAL_COOKIES="true" is explicitly set for local Docker HTTP testing.
+ */
+export function isLocalInsecureCookieAllowed(requestHostname?: string): boolean {
+  if (process.env.NODE_ENV !== "production") {
+    return true;
+  }
+  if (process.env.ALLOW_INSECURE_LOCAL_COOKIES === "true") {
+    const host = (requestHostname || "").toLowerCase();
+    return host === "127.0.0.1" || host === "localhost" || host === "::1";
+  }
+  return false;
+}
+
+export function normalizeSetCookieForProxy(
+  rawCookie: string,
+  allowInsecureLocal: boolean,
+): string {
+  if (!allowInsecureLocal) {
+    return rawCookie;
+  }
+  return rawCookie.replace(/;\s*Secure\b/gi, "");
 }
 
 export function forwardSetCookieHeaders(
   upstreamHeaders: Headers,
   downstreamHeaders: Headers,
-  isHttps: boolean,
+  allowInsecureLocal: boolean,
 ): void {
   const rawList =
     typeof upstreamHeaders.getSetCookie === "function"
@@ -66,11 +133,10 @@ export function forwardSetCookieHeaders(
   const cookies = rawList.length > 0 ? rawList : fallbackSingle ? [fallbackSingle] : [];
 
   for (const rawCookie of cookies) {
-    // Preserve HttpOnly & SameSite=Lax; drop Secure only when served over plain HTTP locally
-    const normalized = isHttps
-      ? rawCookie
-      : rawCookie.replace(/;\s*Secure\b/gi, "");
-    downstreamHeaders.append("set-cookie", normalized);
+    downstreamHeaders.append(
+      "set-cookie",
+      normalizeSetCookieForProxy(rawCookie, allowInsecureLocal),
+    );
   }
 }
 
@@ -78,4 +144,82 @@ export function extractCookieHeaderValue(setCookieLine: string): string | null {
   const firstSegment = setCookieLine.split(";")[0]?.trim();
   if (!firstSegment || !firstSegment.includes("=")) return null;
   return firstSegment;
+}
+
+export function constantTimeEquals(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) {
+    return false;
+  }
+  return timingSafeEqual(bufA, bufB);
+}
+
+export class BodyTooLargeError extends Error {
+  readonly limitBytes: number;
+  constructor(limitBytes: number) {
+    super(`Request body exceeds ${limitBytes} bytes.`);
+    this.name = "BodyTooLargeError";
+    this.limitBytes = limitBytes;
+  }
+}
+
+export async function readBoundedRequestBody(
+  request: NextRequest,
+  maxBytes: number,
+): Promise<Uint8Array | undefined> {
+  if (maxBytes <= 0) {
+    const contentLengthHeader = request.headers.get("content-length");
+    if (contentLengthHeader) {
+      const declared = Number.parseInt(contentLengthHeader, 10);
+      if (Number.isFinite(declared) && declared > 0) {
+        throw new BodyTooLargeError(0);
+      }
+    }
+    return undefined;
+  }
+
+  const contentLengthHeader = request.headers.get("content-length");
+  if (contentLengthHeader) {
+    const declared = Number.parseInt(contentLengthHeader, 10);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      throw new BodyTooLargeError(maxBytes);
+    }
+  }
+
+  if (!request.body) {
+    return undefined;
+  }
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          throw new BodyTooLargeError(maxBytes);
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  if (total === 0) {
+    return undefined;
+  }
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return combined;
 }

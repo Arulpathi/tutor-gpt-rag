@@ -70,6 +70,7 @@ services:
       NODE_ENV: production
       BACKEND_INTERNAL_URL: http://backend:8000
       DEMO_CORPUS_DIR: /app/samples
+      ALLOW_INSECURE_LOCAL_COOKIES: "true"
     ports:
       - "127.0.0.1:${FRONTEND_HOST_PORT:-3000}:3000"
     depends_on:

@@ -245,6 +245,9 @@ export function ChatWorkspace({
                       {msg.provider === "fake" && (
                         <Badge tone="neutral">Simulated Fake Provider</Badge>
                       )}
+                      {msg.provider && msg.provider !== "fake" && msg.answer_status === "answered" && (
+                        <Badge tone="neutral">{msg.provider}</Badge>
+                      )}
                     </div>
                     <div className="flex items-center gap-1">
                       <Button
@@ -288,16 +291,19 @@ export function ChatWorkspace({
                         <button
                           key={`${msg.id}-${cit.evidence_id}-${cit.chunk_id}`}
                           type="button"
+                          title={`${cit.filename} (Page ${cit.page_number})`}
                           onClick={() => onInspectCitation(cit, msg.citations)}
-                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium cursor-pointer transition-colors ${
+                          className={`inline-flex max-w-full min-w-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium cursor-pointer transition-colors ${
                             cit.source_deleted
                               ? "border-red-300 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300"
                               : "border-indigo-300/60 bg-[var(--accent-soft)] text-[var(--accent-soft-text)] hover:opacity-85"
                           }`}
                         >
-                          <span>[{cit.evidence_id}]</span>
-                          <span className="max-w-[140px] truncate">{cit.filename}</span>
-                          <span>p.{cit.page_number}</span>
+                          <span className="shrink-0">[{cit.evidence_id}]</span>
+                          <span className="min-w-0 max-w-[160px] sm:max-w-[220px] truncate">
+                            {cit.filename}
+                          </span>
+                          <span className="shrink-0">p.{cit.page_number}</span>
                         </button>
                       ))}
                     </div>

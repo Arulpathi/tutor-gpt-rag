@@ -1,10 +1,12 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useSyncExternalStore } from "react";
 import { Moon, Sun } from "lucide-react";
 import { Button } from "./ui/primitives";
 
 type Scheme = "light" | "dark";
+
+const THEME_EVENT = "tutorgpt-theme-change";
 
 function resolveCurrentScheme(): Scheme {
   if (typeof document === "undefined") return "light";
@@ -13,19 +15,24 @@ function resolveCurrentScheme(): Scheme {
   return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
-export function ThemeToggle() {
-  const [scheme, setScheme] = useState<Scheme>("light");
+function subscribeTheme(callback: () => void): () => void {
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === "tutorgpt-theme") callback();
+  };
+  window.addEventListener("storage", onStorage);
+  window.addEventListener(THEME_EVENT, callback);
+  return () => {
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener(THEME_EVENT, callback);
+  };
+}
 
-  useEffect(() => {
-    setScheme(resolveCurrentScheme());
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === "tutorgpt-theme") {
-        setScheme(resolveCurrentScheme());
-      }
-    };
-    window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
-  }, []);
+function getServerScheme(): Scheme {
+  return "light";
+}
+
+export function ThemeToggle() {
+  const scheme = useSyncExternalStore(subscribeTheme, resolveCurrentScheme, getServerScheme);
 
   const toggle = () => {
     const sysDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
@@ -43,7 +50,7 @@ export function ThemeToggle() {
     } catch {
       meta?.setAttribute("content", target);
     }
-    setScheme(target);
+    window.dispatchEvent(new Event(THEME_EVENT));
   };
 
   return (

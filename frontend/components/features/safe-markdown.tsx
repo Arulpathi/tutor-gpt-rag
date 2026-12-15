@@ -31,6 +31,12 @@ export function SafeMarkdown({ content }: { content: string }) {
           ul: ({ children }) => <ul className="list-disc pl-5 space-y-1">{children}</ul>,
           ol: ({ children }) => <ol className="list-decimal pl-5 space-y-1">{children}</ol>,
           li: ({ children }) => <li>{children}</li>,
+          // Never auto-load externally hosted images or tracking pixels from untrusted Markdown
+          img: ({ alt }) => (
+            <span className="inline-block rounded border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-1.5 py-0.5 text-xs text-[var(--text-secondary)]">
+              [External image blocked{alt ? `: ${alt}` : ""}]
+            </span>
+          ),
           code: ({ children }) => (
             <code className="rounded bg-[var(--bg-muted)] px-1.5 py-0.5 font-mono text-xs">
               {children}

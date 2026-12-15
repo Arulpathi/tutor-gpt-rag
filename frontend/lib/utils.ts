@@ -16,3 +16,15 @@ export function formatRelativeTime(isoString: string): string {
   if (Number.isNaN(dt.getTime())) return isoString;
   return dt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
+
+export function formatExpiryWithTimezone(isoString: string): string {
+  const dt = new Date(isoString);
+  if (Number.isNaN(dt.getTime())) return isoString;
+  return dt.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZoneName: "short",
+  });
+}

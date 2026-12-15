@@ -45,17 +45,13 @@ export function EvidenceDrawer({
                 <Badge tone={activeCitation.source_deleted ? "danger" : "indigo"}>
                   {activeCitation.evidence_id}
                 </Badge>
-                <span className="text-xs font-mono text-[var(--text-secondary)]">
-                  Page {activeCitation.page_number} · {activeCitation.chunk_uid}
+                <span className="text-xs font-medium text-[var(--text-secondary)]">
+                  Page {activeCitation.page_number}
                 </span>
               </div>
 
               <div className="text-xs font-medium break-all text-[var(--text-primary)]">
                 {activeCitation.filename}
-              </div>
-
-              <div className="text-[11px] text-[var(--text-secondary)]">
-                Offsets: {activeCitation.char_start}–{activeCitation.char_end}
               </div>
 
               {activeCitation.source_deleted ? (
@@ -71,6 +67,18 @@ export function EvidenceDrawer({
                   {activeCitation.excerpt}
                 </blockquote>
               )}
+
+              <details className="text-[11px] text-[var(--text-secondary)] pt-1">
+                <summary className="cursor-pointer select-none hover:text-[var(--text-primary)]">
+                  Technical metadata
+                </summary>
+                <div className="mt-1.5 font-mono text-[10px] space-y-0.5 break-all">
+                  <div>Chunk UID: {activeCitation.chunk_uid}</div>
+                  <div>
+                    Offsets: {activeCitation.char_start}–{activeCitation.char_end}
+                  </div>
+                </div>
+              </details>
             </div>
 
             {citations.length > 1 && (

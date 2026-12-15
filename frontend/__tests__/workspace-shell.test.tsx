@@ -1,0 +1,193 @@
+import React from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { WorkspaceShell } from "@/components/features/workspace-shell";
+import { apiClient, ApiClientError } from "@/lib/api/client";
+import type { DocumentResponse, SessionResponse } from "@/lib/api/types";
+
+const MOCK_SESSION: SessionResponse = {
+  session_id: "sess-1",
+  expires_at: "2026-12-16T10:00:00Z",
+  csrf_token: "csrf-1",
+  document_count: 1,
+  storage_used_bytes: 2048,
+  max_documents: 5,
+  max_storage_bytes: 26214400,
+  max_upload_bytes: 10485760,
+};
+
+const MOCK_DOC: DocumentResponse = {
+  id: "doc-1",
+  filename: "cs204_lecture_notes.pdf",
+  content_type: "application/pdf",
+  content_sha256: "a".repeat(64),
+  file_size_bytes: 2048,
+  page_count: 4,
+  extracted_char_count: 1800,
+  chunk_count: 3,
+  indexed_chunk_count: 3,
+  embedding_model: "BAAI/bge-small-en-v1.5",
+  embedding_version: "rev",
+  indexed_at: "2026-12-15T10:00:00Z",
+  status: "ready",
+  failure_stage: null,
+  error_code: null,
+  error_message: null,
+  created_at: "2026-12-15T10:00:00Z",
+  updated_at: "2026-12-15T10:00:00Z",
+};
+
+function renderWorkspace() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <WorkspaceShell />
+    </QueryClientProvider>,
+  );
+}
+
+describe("WorkspaceShell deletion, session reset failures, and in-flight isolation", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.spyOn(apiClient, "getCurrentSession").mockResolvedValue(MOCK_SESSION);
+    vi.spyOn(apiClient, "listDocuments").mockResolvedValue({ items: [MOCK_DOC], total: 1 });
+    vi.spyOn(apiClient, "listConversations").mockResolvedValue({
+      items: [],
+      total: 0,
+      limit: 30,
+      offset: 0,
+    });
+  });
+
+  it("stays in workspace and shows an error if server session deletion fails", async () => {
+    vi.spyOn(apiClient, "deleteCurrentSession").mockRejectedValue(
+      new ApiClientError("Database unavailable", { status: 500, errorCode: "INTERNAL_ERROR" }),
+    );
+
+    renderWorkspace();
+    const resetBtn = await screen.findByRole("button", { name: /Reset Session & Clear Data/i });
+
+    fireEvent.click(resetBtn);
+    fireEvent.click(screen.getByRole("button", { name: "Reset & Clear All" }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(/Failed to delete server session data/i),
+    );
+    expect(screen.getByRole("heading", { name: "TutorGPT Workspace" })).toBeInTheDocument();
+  });
+
+  it("returns cleanly to landing with expiry notice when server reports session already expired (401)", async () => {
+    vi.spyOn(apiClient, "deleteCurrentSession").mockRejectedValue(
+      new ApiClientError("Expired", { status: 401, errorCode: "UNAUTHORIZED" }),
+    );
+
+    renderWorkspace();
+    const resetBtn = await screen.findByRole("button", { name: /Reset Session & Clear Data/i });
+
+    fireEvent.click(resetBtn);
+    fireEvent.click(screen.getByRole("button", { name: "Reset & Clear All" }));
+
+    await waitFor(() =>
+      expect(screen.getByText(/server session had already expired/i)).toBeInTheDocument(),
+    );
+  });
+
+  it("immediately invalidates open EvidenceDrawer citations when cited document is deleted", async () => {
+    vi.spyOn(apiClient, "sendChatTurn")
+      .mockRejectedValueOnce(
+        new ApiClientError("Consent required", {
+          status: 403,
+          errorCode: "EXTERNAL_PROCESSING_CONSENT_REQUIRED",
+        }),
+      )
+      .mockResolvedValueOnce({
+        conversation_id: "conv-1",
+        user_message_id: "msg-1",
+        message_id: "msg-2",
+        answer_status: "answered",
+        answer_text: "RRF uses k = 60 [E1].",
+        segments: [
+          {
+            claim: "RRF uses k = 60.",
+            citations: [{ evidence_id: "E1", quote: "RRF constant k = 60 is used for fusion." }],
+          },
+        ],
+        citations: [
+          {
+            evidence_id: "E1",
+            chunk_id: "c1",
+            chunk_uid: "p1_c0",
+            document_id: "doc-1",
+            filename: "cs204_lecture_notes.pdf",
+            page_number: 1,
+            chunk_index: 0,
+            char_start: 0,
+            char_end: 40,
+            excerpt: "RRF constant k = 60 is used for fusion.",
+            source_deleted: false,
+          },
+        ],
+        retrieval_mode: "hybrid",
+        retrieval_latency_ms: 8,
+        generation_latency_ms: 5,
+        provider: "fake",
+        model: "fake-grounded-v1",
+        outbound_attempts: 0,
+        provider_invocations: 1,
+        external_http_attempts: 0,
+        fake_invocations: 1,
+        retry_attempts: 0,
+        repair_attempts: 0,
+        fallback_used: false,
+      });
+    vi.spyOn(apiClient, "getConversation").mockResolvedValue({
+      conversation: {
+        id: "conv-1",
+        title: "New",
+        selected_document_ids: [],
+        message_count: 1,
+        created_at: "2026-12-15T10:00:00Z",
+        updated_at: "2026-12-15T10:00:01Z",
+      },
+      messages: [],
+      total_messages: 1,
+      limit: 50,
+      offset: 0,
+    });
+    vi.spyOn(apiClient, "deleteDocument").mockResolvedValue({
+      status: "deleted",
+      document_id: "doc-1",
+    });
+
+    renderWorkspace();
+    await screen.findByText("cs204_lecture_notes.pdf");
+
+    const input = screen.getByLabelText(/Ask a question about your indexed documents/i);
+    fireEvent.change(input, { target: { value: "What constant k?" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Ask$/i }));
+
+    // Explicitly accept consent gate
+    await waitFor(() =>
+      expect(screen.getByText(/External LLM Processing Disclosure/i)).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole("checkbox", { name: /I acknowledge that selected document/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Accept & Enable AI Chat/i }));
+
+    // Open EvidenceDrawer on citation
+    await waitFor(() => expect(screen.getByText(/Evidence \(1\)/i)).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /Toggle evidence drawer/i }));
+    expect(screen.getByText(/RRF constant k = 60 is used for fusion/i)).toBeInTheDocument();
+
+    // Delete doc-1 -> EvidenceDrawer excerpt must immediately switch to deleted-source state
+    fireEvent.click(screen.getByRole("button", { name: "Delete cs204_lecture_notes.pdf" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete Document" }));
+
+    await waitFor(() =>
+      expect(screen.getByText(/This source document was deleted from the session/i)).toBeInTheDocument(),
+    );
+    expect(screen.queryByText(/RRF constant k = 60 is used for fusion/i)).toBeNull();
+  });
+});

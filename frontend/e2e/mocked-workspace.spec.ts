@@ -391,7 +391,9 @@ test.describe("Mocked UI Workflows & Responsive Accessibility", () => {
     // 4. Click citation badge -> open Evidence Drawer & verify canonical excerpt
     await page.getByRole("button", { name: /\[E1\] cs204_lecture_notes.pdf/i }).click();
     await expect(page.getByRole("heading", { name: "Source Evidence" })).toBeVisible();
-    await expect(page.getByText("Page 4 · p4_c0")).toBeVisible();
+    await expect(page.getByText("Page 4")).toBeVisible();
+    await page.getByText("Technical metadata").click();
+    await expect(page.getByText("Chunk UID: p4_c0")).toBeVisible();
 
     // 5. Turn 2 triggers Retrieval-Only Fallback badge
     await page

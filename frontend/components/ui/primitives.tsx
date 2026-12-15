@@ -85,6 +85,7 @@ export interface ConfirmDialogProps {
   cancelLabel?: string;
   destructive?: boolean;
   busy?: boolean;
+  errorMessage?: string | null;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -97,6 +98,7 @@ export function ConfirmDialog({
   cancelLabel = "Cancel",
   destructive = false,
   busy = false,
+  errorMessage = null,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
@@ -141,6 +143,14 @@ export function ConfirmDialog({
       <p id={descId} className="mt-2 text-sm text-[var(--text-secondary)] leading-relaxed">
         {description}
       </p>
+      {errorMessage && (
+        <div
+          role="alert"
+          className="mt-3 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-red-800 dark:bg-red-950/50 dark:text-red-200"
+        >
+          {errorMessage}
+        </div>
+      )}
       <div className="mt-5 flex justify-end gap-2">
         <Button variant="outline" onClick={onCancel} disabled={busy} autoFocus={destructive}>
           {cancelLabel}
