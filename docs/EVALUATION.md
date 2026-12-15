@@ -59,10 +59,10 @@ Machine-readable outputs: [`eval/results/p1c_deterministic_all.json`](../eval/re
 
 ```powershell
 $env:GROQ_API_KEY = "gsk_..."
-# 1. Verify single-request model availability + strict structured output + token usage:
+# 1. Verify single-request model availability + strict structured output + answer grounding (budget: 1):
 python -m scripts.verify_groq_capability --execute
-# 2. Run curated benchmark (dev smoke -> held_out) under strict cumulative budget <= 40 HTTP calls:
-python -m eval.run_generation_eval --mode live --embedding-provider fastembed --split dev --max-requests 20 --output-json eval/results/p3_live_groq_dev.json
+# 2. Run curated benchmark with 24s TPM pacing under strict budgets (dev <= 19, held_out <= 20; total <= 40):
+python -m eval.run_generation_eval --mode live --embedding-provider fastembed --split dev --max-requests 19 --output-json eval/results/p3_live_groq_dev.json
 python -m eval.run_generation_eval --mode live --embedding-provider fastembed --split held_out --max-requests 20 --output-json eval/results/p3_live_groq_held_out.json
 ```
 
