@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   BodyTooLargeError,
+  buildBackendAuthHeaders,
   createUpstreamSignal,
   forwardSetCookieHeaders,
   getBackendBaseUrl,
@@ -14,7 +15,8 @@ import {
 } from "@/lib/proxy";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+// Exceeds maximum indexing upstream timeout (75s) while remaining within Vercel Hobby Fluid Compute (300s).
+export const maxDuration = 90;
 
 function jsonError(status: number, errorCode: string, message: string): NextResponse {
   return NextResponse.json(
@@ -51,9 +53,7 @@ async function proxyRequest(
   const targetUrl = new URL(`/api/v1/${path.join("/")}`, backendBase);
   targetUrl.search = request.nextUrl.search;
 
-  const headers = new Headers();
-  const proxySecret = process.env.BACKEND_PROXY_SECRET?.trim();
-  if (proxySecret) headers.set("x-tutorgpt-proxy-secret", proxySecret);
+  const headers = buildBackendAuthHeaders();
 
   const cookieHeader = request.headers.get("cookie");
   if (cookieHeader) headers.set("cookie", cookieHeader);

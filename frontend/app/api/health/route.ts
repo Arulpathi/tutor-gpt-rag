@@ -1,16 +1,17 @@
 import { NextResponse } from "next/server";
-import { getBackendBaseUrl } from "@/lib/proxy";
+import { buildBackendAuthHeaders, getBackendBaseUrl } from "@/lib/proxy";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 25;
+export const maxDuration = 45;
 
 export async function GET() {
   const baseUrl = getBackendBaseUrl();
   try {
     const upstream = await fetch(`${baseUrl}/ready`, {
       method: "GET",
+      headers: buildBackendAuthHeaders(),
       cache: "no-store",
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(35_000),
     });
     const text = await upstream.text();
     return new NextResponse(text, {

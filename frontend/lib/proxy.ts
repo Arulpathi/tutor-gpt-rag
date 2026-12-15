@@ -13,6 +13,19 @@ export const MAX_SESSION_PROXY_BYTES = 4 * 1024;
 export const MAX_RESPONSE_PROXY_BYTES =
   Number.parseInt(process.env.PROXY_MAX_RESPONSE_BYTES || "", 10) || 4 * 1024 * 1024;
 
+export function buildBackendAuthHeaders(extra?: Record<string, string>): Headers {
+  const headers = new Headers(extra);
+  const proxySecret = process.env.BACKEND_PROXY_SECRET?.trim();
+  if (proxySecret) {
+    headers.set("x-tutorgpt-proxy-secret", proxySecret);
+  }
+  const hfSpaceToken = process.env.HF_SPACE_TOKEN?.trim();
+  if (hfSpaceToken) {
+    headers.set("authorization", `Bearer ${hfSpaceToken}`);
+  }
+  return headers;
+}
+
 export function getBackendBaseUrl(): string {
   const configured = process.env.BACKEND_INTERNAL_URL?.trim() || "http://127.0.0.1:8000";
   const parsed = new URL(configured);
