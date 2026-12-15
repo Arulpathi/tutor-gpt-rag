@@ -4,19 +4,21 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tutor-gpt-rag"
-version = "0.2.0"
+version = "0.3.0"
 description = "Citation-grounded AI document intelligence and RAG backend."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "alembic==1.20.1",
     "fastapi==0.168.0",
+    "fastembed==0.10.0",
     "httpx==0.29.0",
     "psycopg[binary]==3.3.10",
     "pydantic==2.14.4",
     "pydantic-settings==2.16.4",
     "pypdf==7.4.0",
     "python-multipart==0.0.34",
+    "qdrant-client==1.20.1",
     "SQLAlchemy==2.1.10",
     "tokenizers==0.23.3",
     "uvicorn[standard]==0.57.0",
@@ -34,15 +36,15 @@ dev = [
 where = ["."]
 include = ["backend*"]
 
-[tool.pytest.ini_options]
-pythonpath = ["."]
-testpaths = ["backend/tests"]
-addopts = "-q"
-
 [tool.ruff]
 target-version = "py312"
 line-length = 100
 src = ["."]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["backend/tests"]
+addopts = "-q"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]

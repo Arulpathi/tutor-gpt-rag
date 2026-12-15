@@ -37,7 +37,7 @@ class Settings(BaseSettings):
 
     app_name: str = Field(default="TutorGPT", min_length=1, max_length=80)
     app_env: Literal["development", "test", "staging", "production"] = "development"
-    app_version: str = Field(default="0.2.0", min_length=1, max_length=32)
+    app_version: str = Field(default="0.3.0", min_length=1, max_length=32)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     host: str = Field(default="0.0.0.0", min_length=1)
     port: int = Field(default=8000, ge=1, le=65535)
@@ -81,15 +81,40 @@ class Settings(BaseSettings):
     db_connect_timeout_seconds: int = Field(default=3, ge=1, le=30)
     readiness_check_db: bool = False
 
-    # Vector store configuration (used in P1B; never initialized on import)
+    # Vector store configuration (P1B)
+    qdrant_mode: Literal["remote", "memory"] = "remote"
     qdrant_url: str = Field(default="http://localhost:6333", min_length=1)
     qdrant_api_key: SecretStr | None = None
     qdrant_collection: str = Field(default="tutorgpt_chunks", min_length=1)
-    qdrant_timeout_seconds: float = Field(default=2.0, gt=0.1, le=30.0)
+    qdrant_timeout_seconds: float = Field(default=5.0, gt=0.1, le=60.0)
     readiness_check_qdrant: bool = False
 
-    # Embedding & LLM configuration (used in P1B; never downloaded or called on import)
+    # Embedding & retrieval configuration (P1B; never downloaded or called on import)
+    embedding_provider: Literal["fastembed", "fake"] = "fastembed"
     embedding_model: str = Field(default="BAAI/bge-small-en-v1.5", min_length=1)
+    embedding_model_revision: str = Field(
+        default="5c38ec7c405ec4b44b94cc5a9bb96e735b38267a", min_length=1
+    )
+    embedding_onnx_revision: str = Field(
+        default="aa8f8b060edb00e03bfdd08813a2949946c8ba55", min_length=1
+    )
+    embedding_dimensions: int = Field(default=384, ge=16, le=4096)
+    embedding_batch_size: int = Field(default=16, ge=1, le=256)
+    embedding_cache_dir: str | None = None
+    embedding_query_prefix: str = "Represent this sentence for searching relevant passages: "
+    max_concurrent_indexing: int = Field(default=2, ge=1, le=16)
+    indexing_timeout_seconds: int = Field(default=60, ge=5, le=600)
+
+    retrieval_candidate_k: int = Field(default=20, ge=1, le=100)
+    retrieval_default_top_k: int = Field(default=5, ge=1, le=20)
+    retrieval_max_top_k: int = Field(default=20, ge=1, le=50)
+    retrieval_rrf_k: int = Field(default=60, ge=1, le=200)
+    retrieval_max_query_chars: int = Field(default=1000, ge=10, le=5000)
+    retrieval_timeout_seconds: float = Field(default=5.0, gt=0.1, le=60.0)
+    bm25_max_cached_sessions: int = Field(default=100, ge=1, le=5000)
+    bm25_max_chunks_per_session: int = Field(default=3000, ge=100, le=50000)
+
+    # LLM configuration (planned P1C; unused in P1B)
     llm_provider: Literal["groq"] = "groq"
     groq_api_key: SecretStr | None = None
     groq_model: str = Field(default="llama-3.1-8b-instant", min_length=1)

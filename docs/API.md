@@ -1,7 +1,7 @@
 # API Reference — TutorGPT (`tutor-gpt-rag`)
 
-**Implemented API Version:** `0.2.0` (P0 + P1A)  
-**Planned (Not Yet Implemented):** P1B retrieval/chat endpoints (`/api/v1/chat`), Qdrant indexing, and streaming.
+**Implemented API Version:** `0.3.0` (P0 + P1A + P1B)  
+**Planned (Not Yet Implemented):** P1C Groq LLM answer generation & streaming (`/api/v1/chat`).
 
 ---
 
@@ -23,32 +23,10 @@
 ## 1. Health & Readiness
 
 ### `GET /health`
-Process liveness probe (`200 OK`, zero external network or database calls).
-
-```json
-{
-  "status": "ok",
-  "service": "TutorGPT",
-  "version": "0.2.0",
-  "environment": "development"
-}
-```
+Process liveness probe (`200 OK`, zero external network, DB, or model calls).
 
 ### `GET /ready`
 Non-blocking readiness probe checking configuration and enabled backing services (`READINESS_CHECK_DB`, `READINESS_CHECK_QDRANT`). Returns `200 OK` (`status: "ready"`) or `503 Service Unavailable` (`status: "not_ready"`).
-
-```json
-{
-  "status": "ready",
-  "service": "TutorGPT",
-  "version": "0.2.0",
-  "checks": {
-    "config": { "status": "ok" },
-    "database": { "status": "ok" },
-    "qdrant": { "status": "ok" }
-  }
-}
-```
 
 ---
 
@@ -57,50 +35,28 @@ Non-blocking readiness probe checking configuration and enabled backing services
 Authentication uses server-issued `HttpOnly` session cookies (`tutorgpt_session`) backed by HMAC-SHA256 hashes in PostgreSQL, paired with `X-CSRF-Token` validation on cookie-authenticated `POST`/`DELETE` requests (or `Authorization: Bearer <token>` for programmatic clients).
 
 ### `POST /api/v1/sessions`
-Creates an anonymous session, purges expired sessions, and sets `tutorgpt_session` (`HttpOnly`) + `tutorgpt_csrf` cookies. Rate-limited per client IP (`429 RATE_LIMIT_EXCEEDED`).
-
-- **Response (`201 Created`):**
-```json
-{
-  "session_id": "550e8400-e29b-41d4-a716-446655440000",
-  "expires_at": "2026-12-15T18:00:00Z",
-  "csrf_token": "...",
-  "document_count": 0,
-  "storage_used_bytes": 0,
-  "max_documents": 5,
-  "max_storage_bytes": 26214400,
-  "max_upload_bytes": 10485760
-}
-```
+Enforces `Origin`/`Sec-Fetch-Site` validation, purges expired sessions, creates an anonymous session (`201 Created`), and sets `tutorgpt_session` (`HttpOnly`) + `tutorgpt_csrf`. Rate-limited per client IP (`429 RATE_LIMIT_EXCEEDED`).
 
 ### `GET /api/v1/sessions/current`
 Returns metadata and quota usage for the authenticated session (`401 UNAUTHORIZED` if missing, invalid, or expired).
 
 ### `DELETE /api/v1/sessions/current`
-Requires valid session + `X-CSRF-Token` (when cookie-authed). Deletes the session, cascade-deleting all owned documents and chunks, and clears cookies (`200 OK`).
-
-```json
-{
-  "status": "deleted",
-  "session_id": "550e8400-e29b-41d4-a716-446655440000"
-}
-```
+Requires valid session + `X-CSRF-Token` (when cookie-authed). Deletes the session, cascade-deletes all owned documents/chunks, enqueues + runs Qdrant vector cleanup, invalidates the session BM25 cache, and clears cookies (`200 OK`).
 
 ---
 
-## 3. Secure Document Ingestion (`/api/v1/documents`)
+## 3. Document Ingestion & Vector Indexing (`/api/v1/documents`)
 
-All document endpoints require an authenticated session and enforce strict session ownership (`404 DOCUMENT_NOT_FOUND` for both missing and cross-session document IDs).
+All document endpoints require an authenticated session and enforce strict ownership (`404 DOCUMENT_NOT_FOUND` for both missing and cross-session IDs).
 
 ### `POST /api/v1/documents`
 Uploads and parses a single **digital PDF** (`multipart/form-data`, field name `file`). Requires `X-CSRF-Token` for cookie auth.
+- Lifecycle: `uploaded -> parsing -> parsed` (or `failed` with `failure_stage: "parsing"`).
+- Key error codes: `400 EMPTY_FILE`, `401 UNAUTHORIZED`, `403 CSRF_VALIDATION_FAILED` / `CSRF_ORIGIN_DENIED`, `409 DUPLICATE_DOCUMENT`, `413 PAYLOAD_TOO_LARGE` / `FILE_TOO_LARGE` / `SESSION_STORAGE_QUOTA_EXCEEDED`, `415 UNSUPPORTED_FILE_TYPE` / `INVALID_PDF_SIGNATURE`, `422 MALFORMED_PDF` / `PDF_ENCRYPTED` / `PAGE_LIMIT_EXCEEDED` / `EMPTY_DOCUMENT` / `OCR_REQUIRED` / `DOCUMENT_QUOTA_EXCEEDED`, `429 RATE_LIMIT_EXCEEDED`, `503 INGESTION_BUSY`, `504 PARSER_TIMEOUT`.
 
-- **Guardrails & Lifecycle:**
-  - ASGI `UploadRequestSizeLimitMiddleware` rejects oversized requests (`> MAX_UPLOAD_BYTES + MAX_MULTIPART_OVERHEAD_BYTES`) with `413 PAYLOAD_TOO_LARGE` before multipart disk/memory buffering.
-  - Enforces `.pdf` extension, `%PDF-` signature, `10 MB` file cap, `5` active documents/session, `25 MB` session storage quota, bounded upload rate (`429`), and bounded ingestion concurrency (`503 INGESTION_BUSY`).
-  - Parses in an isolated, killable subprocess (`pypdf`) with `30s` hard timeout (`504 PARSER_TIMEOUT`), `100`-page cap, `500,000`-char extraction cap, and scanned/image-only detection (`422 OCR_REQUIRED`).
-  - Lifecycle: `uploaded -> parsing -> parsed` (or `failed` on parser/chunker rejection).
-- **Response (`201 Created`):**
+### `POST /api/v1/documents/{document_id}/index`
+Embeds and upserts an owned `parsed` (or retryable `failed`/`indexing`) document into Qdrant idempotently, transitioning `parsed -> indexing -> ready` (`200 OK`). Requires `X-CSRF-Token` for cookie auth.
+- **Response (`200 OK`):**
 ```json
 {
   "id": "b3b8c9d0-1111-4444-8888-1234567890ab",
@@ -109,26 +65,76 @@ Uploads and parses a single **digital PDF** (`multipart/form-data`, field name `
   "content_sha256": "...",
   "file_size_bytes": 4812,
   "page_count": 4,
-  "extracted_char_count": 3210,
-  "chunk_count": 5,
-  "status": "parsed",
+  "extracted_char_count": 5320,
+  "chunk_count": 4,
+  "indexed_chunk_count": 4,
+  "embedding_model": "BAAI/bge-small-en-v1.5",
+  "embedding_version": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
+  "indexed_at": "2026-12-15T06:20:01Z",
+  "status": "ready",
+  "failure_stage": null,
   "error_code": null,
   "error_message": null,
-  "created_at": "2026-12-14T18:15:00Z",
-  "updated_at": "2026-12-14T18:15:01Z"
+  "created_at": "2026-12-15T06:19:59Z",
+  "updated_at": "2026-12-15T06:20:01Z"
 }
 ```
-- **Common Error Codes:** `400 EMPTY_FILE`, `401 UNAUTHORIZED`, `403 CSRF_VALIDATION_FAILED`, `409 DUPLICATE_DOCUMENT`, `413 PAYLOAD_TOO_LARGE` / `FILE_TOO_LARGE` / `SESSION_STORAGE_QUOTA_EXCEEDED`, `415 UNSUPPORTED_FILE_TYPE` / `INVALID_PDF_SIGNATURE`, `422 MALFORMED_PDF` / `PDF_ENCRYPTED` / `PAGE_LIMIT_EXCEEDED` / `EMPTY_DOCUMENT` / `OCR_REQUIRED` / `DOCUMENT_QUOTA_EXCEEDED`, `429 RATE_LIMIT_EXCEEDED`, `503 INGESTION_BUSY`, `504 PARSER_TIMEOUT`.
+- **Error Codes:** `404 DOCUMENT_NOT_FOUND`, `409 INDEXING_IN_PROGRESS` / `DOCUMENT_NOT_PARSED`, `500 INDEXING_FAILED` (partial upsert), `503 SERVICE_BUSY` / `DEPENDENCY_UNAVAILABLE`, `504 INDEXING_TIMEOUT`.
 
 ### `GET /api/v1/documents`
 Lists documents owned by the active session ordered by `created_at` descending (`200 OK`).
 
 ### `GET /api/v1/documents/{document_id}`
-Returns metadata for one owned document (`200 OK` or `404 DOCUMENT_NOT_FOUND`).
+Returns metadata and indexing status for one owned document (`200 OK` or `404 DOCUMENT_NOT_FOUND`).
 
 ### `GET /api/v1/documents/{document_id}/chunks`
-Returns deterministic page-aware chunks for an owned document (`200 OK` or `404 DOCUMENT_NOT_FOUND`).
-- **Query Parameters:** `page_number` (optional, `>= 1`), `limit` (`1..200`, default `100`), `offset` (`>= 0`, default `0`).
+Returns deterministic page-aware chunks (`page_number`, `limit`, `offset`) for an owned document (`200 OK` or `404 DOCUMENT_NOT_FOUND`).
 
 ### `DELETE /api/v1/documents/{document_id}`
-Requires `X-CSRF-Token` (when cookie-authed). Deletes the owned document and cascade-deletes its persisted chunks (`200 OK` or `404 DOCUMENT_NOT_FOUND`).
+Requires `X-CSRF-Token` (when cookie-authed). Enqueues `vector_cleanup_outbox`, cascade-deletes the document and chunks in PostgreSQL, invalidates the session BM25 cache, and executes vector cleanup (`200 OK`).
+
+---
+
+## 4. Scoped Retrieval (`/api/v1/retrieval/search`)
+
+### `POST /api/v1/retrieval/search`
+Executes `dense`, `bm25`, or `hybrid` RRF retrieval over `ready` documents owned by the authenticated session without calling any LLM. Requires `X-CSRF-Token` for cookie auth.
+
+- **Request (`application/json`):**
+```json
+{
+  "query": "What latency budget is reserved for lexical and vector retrieval?",
+  "document_ids": ["b3b8c9d0-1111-4444-8888-1234567890ab"],
+  "retrieval_mode": "hybrid",
+  "top_k": 5
+}
+```
+- Validation: `query` trimmed length `1..1000` (max `20` `document_ids`, `top_k` `1..20`).
+- **Response (`200 OK`):**
+```json
+{
+  "retrieval_mode": "hybrid",
+  "top_k": 5,
+  "retrieval_latency_ms": 18.42,
+  "results": [
+    {
+      "rank": 1,
+      "chunk_id": "2c8d45f1-2222-4444-8888-1234567890cd",
+      "chunk_uid": "p1_c0",
+      "document_id": "b3b8c9d0-1111-4444-8888-1234567890ab",
+      "filename": "cs204_lecture_notes.pdf",
+      "page_number": 1,
+      "chunk_index": 0,
+      "char_start": 0,
+      "char_end": 1842,
+      "text": "Section 1.1 Architecture Overview...",
+      "dense_score": 0.7812,
+      "dense_rank": 1,
+      "bm25_score": 11.45,
+      "bm25_rank": 1,
+      "rrf_score": 0.032787
+    }
+  ]
+}
+```
+- **Error Codes:** `401 UNAUTHORIZED`, `403 CSRF_VALIDATION_FAILED` / `CSRF_ORIGIN_DENIED`, `404 DOCUMENT_NOT_FOUND` (missing or cross-session filter ID), `409 NO_INDEXED_DOCUMENTS` / `DOCUMENT_NOT_READY`, `422` validation error (`top_k > 20`, blank query, `QUERY_TOO_LONG`), `503 DEPENDENCY_UNAVAILABLE`.

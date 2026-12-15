@@ -20,7 +20,7 @@ def test_health_returns_ok_and_server_generated_request_id(client: TestClient) -
     assert response.json() == {
         "status": "ok",
         "service": "TutorGPT",
-        "version": "0.2.0",
+        "version": "0.3.0",
         "environment": "test",
     }
 
@@ -39,7 +39,7 @@ def test_ready_with_skipped_optional_probes(client: TestClient) -> None:
     assert response.json() == {
         "status": "ready",
         "service": "TutorGPT",
-        "version": "0.2.0",
+        "version": "0.3.0",
         "checks": {
             "config": {"status": "ok"},
             "database": {"status": "skipped"},

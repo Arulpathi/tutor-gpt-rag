@@ -2,62 +2,70 @@
 
 ## 1. Architectural Style & Module Boundaries
 
-TutorGPT is a **modular monolith Python 3.12 + FastAPI backend** designed to pair with a **Next.js TypeScript frontend** (planned P2), avoiding unnecessary microservices, Celery, Redis, LangChain, LlamaIndex, or LangGraph.
+TutorGPT is a **modular monolith Python 3.12 + FastAPI backend** designed to pair with a **Next.js TypeScript frontend** (planned P2), avoiding Celery, Redis, Kubernetes, LangChain, LlamaIndex, or LangGraph.
 
 | Package | Responsibility | Current State |
 | :--- | :--- | :--- |
-| `core/` | Settings validation & PostgreSQL URL normalization (`config.py`), defense-in-depth redacting JSON logging (`logging.py`), sanitized error envelopes (`errors.py`), bounded sliding-window rate limiter (`rate_limit.py`), session/CSRF auth (`security.py`) | Implemented (P0 + P1A) |
-| `api/routes/` | `health.py` (`/health`, `/ready`), `sessions.py` (`/api/v1/sessions*`), `documents.py` (`/api/v1/documents*`) | Implemented (P0 + P1A) |
-| `schemas/` | Pydantic v2 contracts (`health.py`, `errors.py`, `sessions.py`, `documents.py`) | Implemented (P0 + P1A) |
-| `storage/` | SQLAlchemy 2.x ORM (`models.py`, `database.py`) and Alembic migrations (`migrations/`) | Implemented (P1A) |
+| `core/` | Settings validation & PostgreSQL URL normalization (`config.py`), defense-in-depth redacting JSON logging (`logging.py`), sanitized error envelopes (`errors.py`), bounded sliding-window rate limiter (`rate_limit.py`), session/CSRF/recovery auth (`security.py`) | Implemented (P0–P1B) |
+| `api/routes/` | `health.py` (`/health`, `/ready`), `sessions.py` (`/api/v1/sessions*`), `documents.py` (`/api/v1/documents*`, `/index`), `retrieval.py` (`/api/v1/retrieval/search`) | Implemented (P0–P1B) |
+| `schemas/` | Pydantic v2 contracts (`health.py`, `errors.py`, `sessions.py`, `documents.py`, `retrieval.py`) | Implemented (P0–P1B) |
+| `storage/` | SQLAlchemy 2.x ORM (`models.py`, `database.py`), Alembic migrations (`0001`, `0002`), `QdrantVectorStore` (`vector_store.py`), and `vector_cleanup_outbox` (`outbox.py`) | Implemented (P1A–P1B) |
 | `ingestion/` | Streaming upload validation (`validation.py`), isolated `pypdf` subprocess parser (`pdf_parser.py`, `pdf_worker.py`), offline `BAAI/bge-small-en-v1.5` WordPiece chunker (`chunker.py`) | Implemented (P1A) |
-| `rag/` | Dense + BM25 + RRF retrieval, context token budgeting, citation checks, refusal | Package stub (Planned P1B) |
-| `providers/` | FastEmbed (`BAAI/bge-small-en-v1.5`) and Groq LLM client abstraction | Package stub (Planned P1B) |
+| `providers/` | Modular `EmbeddingProvider`, lazy CPU ONNX `FastEmbedEmbeddingProvider`, `FakeEmbeddingProvider` (`embeddings.py`); Groq LLM provider planned P1C | Embeddings Implemented (P1B) |
+| `rag/` | Code-preserving Okapi `BM25Index` + bounded `SessionBM25Cache` (`bm25.py`), `fuse_rrf` (`rrf.py`), scoped `execute_retrieval_search` (`retrieval_service.py`); context budgeter & citation verifier planned P1C | Retrieval Implemented (P1B) |
 
 ---
 
-## 2. Database Design (`sessions`, `documents`, `document_chunks`)
+## 2. Database Design (`sessions`, `documents`, `document_chunks`, `vector_cleanup_outbox`)
 
 - **Primary Engine:** PostgreSQL 16 (`psycopg[binary]`, with SQLite + `PRAGMA foreign_keys=ON` for lightweight unit tests).
 - **Schema Decisions:**
-  - `sessions`: UUID primary key, HMAC-SHA256 `token_hash` (never plaintext), `csrf_token`, `expires_at` index, UTC timestamps.
-  - `documents`: UUID primary key, `session_id` FK (`ON DELETE CASCADE`), sanitized display `filename`, `content_sha256`, `file_size_bytes`, `page_count`, `extracted_char_count`, `chunk_count`, `status` (`uploaded | parsing | parsed | failed`), sanitized `error_code` / `error_message`, and `UniqueConstraint("session_id", "content_sha256")` for **session-scoped deduplication** without leaking cross-session document existence.
-  - `document_chunks`: UUID primary key, `document_id` FK (`ON DELETE CASCADE`), 1-based `page_number`, `chunk_index`, deterministic `chunk_uid`, `text`, `token_count`, `char_start`, `char_end`, and `UniqueConstraint("document_id", "chunk_index")`. Ownership is **not** duplicated onto `document_chunks`; all chunk access joins through `documents.session_id`.
-- **Reserved P1B States:** `indexing` and `ready` are intentionally disallowed by the P1A `ck_documents_valid_status` check constraint until Qdrant vector indexing is implemented in P1B.
+  - `sessions`: UUID PK, HMAC-SHA256 `token_hash`, `csrf_token`, `expires_at` index, UTC timestamps.
+  - `documents`: UUID PK, `session_id` FK (`ON DELETE CASCADE`), `content_sha256` unique per session (`uq_documents_session_content_sha256`), active lifecycle states (`uploaded | parsing | parsed | indexing | ready | failed`), `failure_stage` (`parsing | indexing | NULL`), `indexed_chunk_count`, `embedding_model`, `embedding_version`, `indexed_at` (added in Alembic `0002_p1b_indexing_and_cleanup_outbox`).
+  - `document_chunks`: UUID PK, `document_id` FK (`ON DELETE CASCADE`), 1-based `page_number`, `chunk_index`, deterministic `chunk_uid`, canonical `text`, `token_count`, `(char_start, char_end)`. Ownership is not duplicated onto `document_chunks`.
+  - `vector_cleanup_outbox`: Durable PostgreSQL table recording `(session_id, document_id, collection_name, reason, attempts, next_retry_at, last_error)` in the same transaction as document deletions, session deletions/expiries, and failed/interrupted indexing transitions.
 
 ---
 
-## 3. Digital PDF Ingestion & Page-Aware Chunking Flow
+## 3. Embedding Model & Qdrant Vector Store Architecture
 
-1. **Early Multipart Guard (`UploadRequestSizeLimitMiddleware`):** Inspects `Content-Length` and streams `http.request` body chunks, returning `413 PAYLOAD_TOO_LARGE` before `python-multipart` buffers oversized bodies.
-2. **Validation & Atomic Quota Reservation:** Sanitizes display filename, verifies `.pdf` extension + `%PDF-` signature, streams `64 KB` chunks into a server-generated UUID temp file while computing SHA-256, locks the parent `SessionRecord` (`SELECT ... FOR UPDATE` on PostgreSQL) inside a worker-thread transaction (`anyio.to_thread.run_sync`), prunes oldest `failed` records beyond `MAX_FAILED_DOCUMENTS_PER_SESSION=5` (excluding `failed` records from the `5`-doc / `25 MB` active quota), enforces deduplication (`uq_documents_session_content_sha256`), and guarantees temp-file and semaphore cleanup even on cancellation.
-3. **Subprocess-Isolated Parsing (`pdf_worker.py`):** Runs `pypdf.PdfReader` inside a separate child process with best-effort POSIX `512 MB` `RLIMIT_AS` (not enforced on Windows), `100`-page cap, `500,000`-char extraction cap, encrypted/malformed rejection, scanned/image-only detection (`OCR_REQUIRED`), and `proc.kill()` + `wait()` on timeout (`30s`) or request cancellation. Startup and periodic lifespan tasks also recover stale `uploaded`/`parsing` records (`INTERRUPTED_PROCESSING`) and purge expired sessions.
-4. **Parser Selection:** Measured `pypdf 7.4.0` extraction on the synthetic corpus (`data/samples/cs204_lecture_notes.pdf`, `cs204_syllabus.pdf`) cleanly preserved headings, identifiers (`CS204-FICT`), and table row text, so `pdfplumber` was **not** added in P1A.
-5. **Deterministic Token Chunking (`chunker.py`):** Uses `tokenizers` (`Apache-2.0`) with the offline `BAAI/bge-small-en-v1.5` (`MIT`) `tokenizer.json` (`711 KB`, zero model weights downloaded), splitting within each page independently (`target=384`, `overlap=64`, `max_chunks=600`) and independently re-tokenizing each sliced chunk to verify `add_special_tokens=True <= 512` and exact `(char_start, char_end)` source offsets.
+- **Embedding Model:** `BAAI/bge-small-en-v1.5` (`MIT`, HF revision `5c38ec7c405ec4b44b94cc5a9bb96e735b38267a`), executed via `fastembed==0.10.0` (`Apache-2.0`) + `onnxruntime==1.32.0` (`MIT`) mapping to `Qdrant/bge-small-en-v1.5-onnx-Q` (`aa8f8b060edb00e03bfdd08813a2949946c8ba55`).
+- **Why FastEmbed ONNX:** Eliminates PyTorch (~1.5+ GB CUDA/CPU wheel footprint) and downloads only `~67 MB` quantized ONNX weights (`191.52 MB` total HuggingFace cache footprint on disk; `313.0 MB` peak container RSS measured in Linux `python:3.12-slim`).
+- **Query vs. Passage Convention:** `fastembed`'s `OnnxTextEmbedding` does **not** prepend BGE instructions internally, so `FastEmbedEmbeddingProvider.embed_query` prepends `"Represent this sentence for searching relevant passages: "` at most once (`apply_query_prefix`), while `embed_passages` embeds raw passage text. Both validate token counts (`<= 512`), finite floats, `dim == 384`, and unit L2 normalization.
+- **Zero Import-Time Side Effects:** Model initialization and Qdrant sockets are strictly lazy until first inference/indexing/search request.
+- **Qdrant Schema (`tutorgpt_chunks`):**
+  - Distance: `COSINE`, vector size: `384`.
+  - Point IDs: Deterministic `uuid5(NAMESPACE_URL, f"tutorgpt:chunk:{chunk_id}")` making retries idempotent without duplicate vectors.
+  - Minimal Payload: `{session_id, document_id, chunk_id, page_number, chunk_index, embedding_model, embedding_version}` — **raw document text is NOT duplicated in Qdrant**. PostgreSQL remains the authoritative source of ownership, document `ready` status, and evidence text.
+  - Collection Compatibility Check: `ensure_collection_ready()` verifies existing size `== 384` and `COSINE` distance, raising `ConfigurationError` rather than silently deleting incompatible indexes. Remote Qdrant creates `KEYWORD` payload indexes on `session_id` and `document_id`.
 
 ---
 
-## 4. Dependency Licensing Review (PyPI Verified)
+## 4. Document Indexing & Cross-Store Consistency
 
-| Package | Verified PyPI License | Status | Notes |
+1. **`POST /api/v1/documents/{document_id}/index`:** Acquires `indexing_semaphore` (`max_concurrent_indexing=2`), locks the session & document rows (`FOR UPDATE`), returns immediately if already `ready` with matching `(embedding_model, embedding_version, indexed_chunk_count == chunk_count)`, or rejects concurrent `indexing` (`409 INDEXING_IN_PROGRESS`).
+2. **Threadpool Execution & Finalization:** Embeds chunks in batches of `16` and upserts to Qdrant inside `anyio.to_thread.run_sync` bounded by `INDEXING_TIMEOUT_SECONDS=60`. Under a new `FOR UPDATE` check, marks `status="ready"` **only if** the session has not expired, the document still exists in `indexing` state, and `upserted == len(chunks)`. Partial upsert, timeout, cancellation, or deletion mid-flight marks `failed (failure_stage="indexing")` or `404` and enqueues Qdrant vector cleanup.
+3. **PostgreSQL + Qdrant Consistency Strategy (Honest Eventual Cleanup):** PostgreSQL and Qdrant do not share distributed 2PC atomicity. Instead, deletion/expiry/failed-indexing enqueue `vector_cleanup_outbox` atomically inside PostgreSQL, process Qdrant deletes immediately post-commit with exponential backoff (`5s`..`300s`), replay due jobs periodically and on startup (`recover_stale_documents` recovers stale `indexing` jobs), and **revalidate every retrieved `chunk_id` against PostgreSQL (`session_id == session AND status == 'ready'`)** before returning results. Stale Qdrant points can never surface to callers.
+
+---
+
+## 5. Retrieval Pipeline (`dense`, `bm25`, `hybrid`)
+
+- **Dense Retrieval:** `FastEmbed.embed_query` -> Qdrant cosine similarity top-`20` filtered strictly by `(session_id, allowed_document_ids)`. Raw cosine scores are never treated as calibrated probabilities.
+- **BM25 Lexical Retrieval:** Pure-Python Okapi BM25 (`k1=1.5, b=0.75`) using regex tokenization `[a-z0-9]+(?:[-_.][a-z0-9]+)*` plus delimiter sub-part emission so identifiers like `CS204-FICT`, `ERR_TOKEN_BUDGET`, and `v1.5` match both exact tokens and sub-terms. Indexed chunks per active session are cached in `SessionBM25Cache` (bounded `100` sessions LRU, `3,000` chunks/session) keyed by sorted `(doc_id, updated_at, indexed_chunk_count)` and explicitly invalidated on index, delete, or session expiry.
+- **Hybrid RRF Fusion:** Combines deduplicated 1-based dense & BM25 candidate ranks (up to `20` each) using `score = sum(1 / (60 + rank))` (`rrf_k=60`), returning top-`5` (configurable up to `20`) with deterministic tie-breaking `(-rrf_score, min_rank, page_number, chunk_index, str(chunk_id))` rather than summing unnormalized cosine + BM25 scores.
+
+---
+
+## 6. Verified Dependency Licenses (PyPI Metadata)
+
+| Package | Verified License | Scope | Notes |
 | :--- | :--- | :--- | :--- |
 | **`PyMuPDF` (`fitz`)** | Dual (`AGPL-3.0` / Commercial) | **Rejected** | Network-API copyleft trigger |
-| **`pypdf`** | `BSD-3-Clause` | **Installed (P1A)** | Primary digital PDF parser |
-| **`python-multipart`** | `Apache-2.0` | **Installed (P1A)** | Multipart upload parsing |
-| **`tokenizers`** | `Apache-2.0` | **Installed (P1A)** | Offline BGE WordPiece tokenization |
-| **`fastapi` / `pydantic` / `pydantic-settings` / `SQLAlchemy` / `alembic` / `pytest` / `ruff`** | `MIT` | **Installed (P0–P1A)** | Core backend, ORM & tooling |
-| **`uvicorn` / `httpx` / `reportlab`** | `BSD-3-Clause` (`reportlab`: dev-only) | **Installed (P0–P1A)** | Server, HTTP client & synthetic PDF gen |
-| **`pip-audit`** | `Apache-2.0` | **Installed (P0 dev)** | Supply-chain CVE auditing |
-| **`psycopg` / `psycopg-binary`** | `LGPL-3.0-only` | **Installed (P0)** | PostgreSQL v3 driver |
-| **`pdfplumber` / `python-docx`** | `MIT` | **Planned (if needed)** | Fallback table / DOCX support |
-| **`fastembed` / `qdrant-client` / `rank-bm25` / `groq` / `pytesseract`** | `Apache-2.0` | **Planned (P1B+)** | Embeddings, vector DB, LLM & post-V1 OCR |
-
-> **Repository License:** No final OSS `LICENSE` file is committed yet pending final ownership and dependency review.
-
----
-
-## 5. Planned Evaluation Strategy (P2)
-
-- Retain the 28-question synthetic golden corpus with held-out tuning separation.
-- Separate deterministic unit tests, mocked integration tests, offline retrieval benchmarks (`Recall@k`, `Precision@k`, `MRR@k`, latency comparing dense-only, BM25-only, and hybrid RRF on identical evidence labels), and opt-in live LLM evaluation (`--mode live`).
-- Never reuse historical academic evaluation metrics or fabricate scores.
+| **`pypdf`** | `BSD-3-Clause` | Runtime (P1A) | Digital PDF parser |
+| **`fastembed`** / **`qdrant-client`** / **`tokenizers`** / **`python-multipart`** | `Apache-2.0` | Runtime (P1A–P1B) | ONNX embeddings, vector DB client, WordPiece tokenizer, upload |
+| **`onnxruntime`** | `MIT` | Runtime (P1B) | CPU ONNX inference backend |
+| **`fastapi` / `pydantic` / `SQLAlchemy` / `alembic` / `pytest` / `ruff`** | `MIT` | Runtime/Dev | API framework, ORM, migrations, QA |
+| **`uvicorn` / `httpx` / `reportlab`** | `BSD-3-Clause` | Runtime/Dev (`reportlab`: dev-only) | ASGI server & synthetic PDF generation |
+| **`pip-audit`** | `Apache-2.0` | Dev/CI | Vulnerability scanning |
+| **`psycopg` / `psycopg-binary`** | `LGPL-3.0-only` | Runtime (P0) | PostgreSQL v3 driver |

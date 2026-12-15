@@ -1,4 +1,4 @@
-"""SQLAlchemy ORM models for sessions, documents, and page-aware chunks."""
+"""SQLAlchemy ORM models for sessions, documents, chunks, and vector cleanup outbox."""
 
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
@@ -50,7 +50,7 @@ class SessionRecord(Base):
 
 
 class DocumentRecord(Base):
-    """Uploaded document metadata and explicit P1A ingestion lifecycle state."""
+    """Uploaded document metadata and explicit P1A/P1B ingestion & indexing lifecycle."""
 
     __tablename__ = "documents"
     __table_args__ = (
@@ -66,8 +66,15 @@ class DocumentRecord(Base):
         ),
         CheckConstraint("chunk_count >= 0", name="ck_documents_chunk_count_non_negative"),
         CheckConstraint(
-            "status IN ('uploaded', 'parsing', 'parsed', 'failed')",
+            "indexed_chunk_count >= 0", name="ck_documents_indexed_chunk_count_non_negative"
+        ),
+        CheckConstraint(
+            "status IN ('uploaded', 'parsing', 'parsed', 'indexing', 'ready', 'failed')",
             name="ck_documents_valid_status",
+        ),
+        CheckConstraint(
+            "failure_stage IS NULL OR failure_stage IN ('parsing', 'indexing')",
+            name="ck_documents_valid_failure_stage",
         ),
     )
 
@@ -85,7 +92,12 @@ class DocumentRecord(Base):
     page_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     extracted_char_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     chunk_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    indexed_chunk_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    embedding_model: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    embedding_version: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    indexed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="uploaded")
+    failure_stage: Mapped[str | None] = mapped_column(String(20), nullable=True)
     error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     error_message: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -137,3 +149,24 @@ class DocumentChunkRecord(Base):
     )
 
     document: Mapped[DocumentRecord] = relationship(back_populates="chunks")
+
+
+class VectorCleanupOutbox(Base):
+    """Durable cleanup queue ensuring Qdrant deletes eventually converge after PG commits."""
+
+    __tablename__ = "vector_cleanup_outbox"
+    __table_args__ = (CheckConstraint("attempts >= 0", name="ck_outbox_attempts_non_negative"),)
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    session_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False, index=True)
+    document_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True, index=True)
+    collection_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    reason: Mapped[str] = mapped_column(String(64), nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_error: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    next_retry_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now, index=True
+    )
