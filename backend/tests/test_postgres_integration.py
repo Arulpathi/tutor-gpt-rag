@@ -17,6 +17,8 @@ from backend.app.core.config import Settings
 from backend.app.core.security import purge_expired_sessions
 from backend.app.main import create_app
 from backend.app.storage.models import (
+    ConversationMessageRecord,
+    ConversationRecord,
     DocumentChunkRecord,
     DocumentRecord,
     SessionRecord,
@@ -353,3 +355,253 @@ def test_postgres_and_qdrant_indexing_retrieval_and_outbox_deletion(tmp_path: Pa
         client.delete("/api/v1/sessions/current", headers={"X-CSRF-Token": csrf})
         if qdrant_mode == "remote":
             app.state.vector_store._get_client().delete_collection(collection_name)
+
+
+def test_postgres_and_qdrant_conversations_chat_and_cascades(tmp_path: Path) -> None:
+    assert _PG_URL is not None
+    _run_alembic_upgrade(_PG_URL)
+
+    qdrant_mode = "remote" if _QDRANT_URL else "memory"
+    collection_name = f"tutorgpt_p1c_pg_{uuid4().hex[:8]}"
+    settings = Settings(
+        app_env="test",
+        database_url=_PG_URL,
+        embedding_provider="fake",
+        llm_provider="fake",
+        qdrant_mode=qdrant_mode,
+        qdrant_url=_QDRANT_URL or "http://localhost:6333",
+        qdrant_collection=collection_name,
+        temp_upload_dir=str(tmp_path / "pg_p1c_uploads"),
+    )
+    app = create_app(settings)
+
+    with TestClient(app) as client:
+        sess = client.post("/api/v1/sessions").json()
+        csrf = sess["csrf_token"]
+        session_uuid = UUID(sess["session_id"])
+
+        pdf_bytes = make_digital_pdf_bytes(
+            ["PostgreSQL P1C verification covers smoothing constant k = 60 and citations."]
+        )
+        up = client.post(
+            "/api/v1/documents",
+            files={"file": ("p1c_pg.pdf", pdf_bytes, "application/pdf")},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert up.status_code == 201
+        doc_id = up.json()["id"]
+        assert (
+            client.post(
+                f"/api/v1/documents/{doc_id}/index", headers={"X-CSRF-Token": csrf}
+            ).status_code
+            == 200
+        )
+
+        chat_resp = client.post(
+            "/api/v1/chat",
+            json={"query": "What smoothing constant k does PostgreSQL P1C cover?"},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert chat_resp.status_code == 200
+        chat_body = chat_resp.json()
+        conv_id = UUID(chat_body["conversation_id"])
+        assert chat_body["answer_status"] == "answered"
+        assert len(chat_body["citations"]) >= 1
+
+        # Verify DB check constraint on answer_status rejects bogus value in PostgreSQL
+        with app.state.db_session_factory() as db:
+            bad_msg = ConversationMessageRecord(
+                conversation_id=conv_id,
+                sequence_number=99,
+                role="assistant",
+                content="bad",
+                answer_status="bogus_status",
+            )
+            db.add(bad_msg)
+            with pytest.raises(IntegrityError):
+                db.commit()
+            db.rollback()
+
+        # Deleting document redacts citation excerpts & assistant prose in PostgreSQL
+        assert (
+            client.delete(f"/api/v1/documents/{doc_id}", headers={"X-CSRF-Token": csrf}).status_code
+            == 200
+        )
+        detail = client.get(f"/api/v1/conversations/{conv_id}").json()
+        assert (
+            detail["messages"][1]["content"]
+            == "[Response redacted because a cited source document was deleted.]"
+        )
+        assert detail["messages"][1]["citations"][0]["source_deleted"] is True
+
+        # Deleting session cascades conversations and messages in PostgreSQL
+        assert (
+            client.delete("/api/v1/sessions/current", headers={"X-CSRF-Token": csrf}).status_code
+            == 200
+        )
+        with app.state.db_session_factory() as db:
+            assert (
+                db.scalar(
+                    select(ConversationRecord).where(ConversationRecord.session_id == session_uuid)
+                )
+                is None
+            )
+            assert (
+                db.scalar(
+                    select(ConversationMessageRecord).where(
+                        ConversationMessageRecord.conversation_id == conv_id
+                    )
+                )
+                is None
+            )
+        if qdrant_mode == "remote":
+            app.state.vector_store._get_client().delete_collection(collection_name)
+
+
+def test_postgres_concurrent_conversation_creation_and_turn_quotas(tmp_path: Path) -> None:
+    assert _PG_URL is not None
+    _run_alembic_upgrade(_PG_URL)
+
+    qdrant_mode = "remote" if _QDRANT_URL else "memory"
+    collection_name = f"tutorgpt_conc_{uuid4().hex[:8]}"
+    settings_a = Settings(
+        app_env="test",
+        database_url=_PG_URL,
+        embedding_provider="fake",
+        llm_provider="fake",
+        qdrant_mode=qdrant_mode,
+        qdrant_url=_QDRANT_URL or "http://localhost:6333",
+        qdrant_collection=collection_name,
+        max_conversations_per_session=1,
+        max_messages_per_conversation=2,
+        temp_upload_dir=str(tmp_path / "pg_conv_conc_a"),
+    )
+    settings_b = Settings(
+        app_env="test",
+        database_url=_PG_URL,
+        embedding_provider="fake",
+        llm_provider="fake",
+        qdrant_mode=qdrant_mode,
+        qdrant_url=_QDRANT_URL or "http://localhost:6333",
+        qdrant_collection=collection_name,
+        max_conversations_per_session=5,
+        max_messages_per_conversation=2,
+        temp_upload_dir=str(tmp_path / "pg_conv_conc_b"),
+    )
+    app1 = create_app(settings_a)
+    app2 = create_app(settings_a)
+
+    # 1. Atomic max_conversations_per_session=1 across POST /api/v1/conversations AND POST /chat
+    with TestClient(app1) as c1:
+        sess = c1.post("/api/v1/sessions").json()
+        csrf = sess["csrf_token"]
+        cookies = dict(c1.cookies)
+
+        def _create_conv(app_inst, title: str) -> int:
+            with TestClient(app_inst) as wc:
+                for ck, cv in cookies.items():
+                    wc.cookies.set(ck, cv)
+                return wc.post(
+                    "/api/v1/conversations",
+                    json={"title": title},
+                    headers={"X-CSRF-Token": csrf},
+                ).status_code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f1 = pool.submit(_create_conv, app1, "C1")
+            f2 = pool.submit(_create_conv, app2, "C2")
+            statuses = sorted([f1.result(), f2.result()])
+        assert statuses == [201, 422]
+        c1.delete("/api/v1/sessions/current", headers={"X-CSRF-Token": csrf})
+
+        # Concurrent new-conversation creation via POST /api/v1/chat (conversation_id=None)
+        sess_c = c1.post("/api/v1/sessions").json()
+        csrf_c = sess_c["csrf_token"]
+        cookies_c = dict(c1.cookies)
+        pdf = make_digital_pdf_bytes(["PG concurrency test smoothing constant k = 60."])
+        up = c1.post(
+            "/api/v1/documents",
+            files={"file": ("conc.pdf", pdf, "application/pdf")},
+            headers={"X-CSRF-Token": csrf_c},
+        )
+        assert up.status_code == 201
+        doc_c = up.json()["id"]
+        assert (
+            c1.post(
+                f"/api/v1/documents/{doc_c}/index", headers={"X-CSRF-Token": csrf_c}
+            ).status_code
+            == 200
+        )
+
+        def _chat_new_conv(app_inst, q: str) -> int:
+            with TestClient(app_inst) as wc:
+                for ck, cv in cookies_c.items():
+                    wc.cookies.set(ck, cv)
+                return wc.post(
+                    "/api/v1/chat",
+                    json={"query": q},
+                    headers={"X-CSRF-Token": csrf_c},
+                ).status_code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            cf1 = pool.submit(_chat_new_conv, app1, "New conv race smoothing constant 1")
+            cf2 = pool.submit(_chat_new_conv, app2, "New conv race smoothing constant 2")
+            new_conv_statuses = sorted([cf1.result(), cf2.result()])
+        assert new_conv_statuses == [200, 422]
+        c1.delete("/api/v1/sessions/current", headers={"X-CSRF-Token": csrf_c})
+
+    # 2. Multi-worker PG row locks serialize concurrent turns & enforce message limit=2
+    worker1 = create_app(settings_b)
+    worker2 = create_app(settings_b)
+    with TestClient(worker1) as c_main:
+        sess2 = c_main.post("/api/v1/sessions").json()
+        csrf2 = sess2["csrf_token"]
+        cookies2 = dict(c_main.cookies)
+        pdf2 = make_digital_pdf_bytes(["Multi-worker PG lock test smoothing constant k = 60."])
+        up2 = c_main.post(
+            "/api/v1/documents",
+            files={"file": ("conc2.pdf", pdf2, "application/pdf")},
+            headers={"X-CSRF-Token": csrf2},
+        )
+        assert up2.status_code == 201
+        doc2 = up2.json()["id"]
+        assert (
+            c_main.post(
+                f"/api/v1/documents/{doc2}/index", headers={"X-CSRF-Token": csrf2}
+            ).status_code
+            == 200
+        )
+
+        conv_id = c_main.post(
+            "/api/v1/conversations",
+            json={"title": "Race Conv"},
+            headers={"X-CSRF-Token": csrf2},
+        ).json()["id"]
+
+        def _chat_turn(app_inst, q: str) -> int:
+            with TestClient(app_inst) as wc:
+                for ck, cv in cookies2.items():
+                    wc.cookies.set(ck, cv)
+                return wc.post(
+                    "/api/v1/chat",
+                    json={"conversation_id": conv_id, "query": q},
+                    headers={"X-CSRF-Token": csrf2},
+                ).status_code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            t1 = pool.submit(_chat_turn, worker1, "Concurrent PG turn smoothing constant 1")
+            t2 = pool.submit(_chat_turn, worker2, "Concurrent PG turn smoothing constant 2")
+            chat_statuses = sorted([t1.result(), t2.result()])
+        assert chat_statuses == [200, 409]
+        detail = c_main.get(f"/api/v1/conversations/{conv_id}").json()
+        assert detail["conversation"]["message_count"] == 2
+        assert [m["sequence_number"] for m in detail["messages"]] == [1, 2]
+        c_main.delete("/api/v1/sessions/current", headers={"X-CSRF-Token": csrf2})
+        if qdrant_mode == "remote" and _QDRANT_URL:
+            from qdrant_client import QdrantClient
+
+            cleanup_client = QdrantClient(url=_QDRANT_URL)
+            try:
+                cleanup_client.delete_collection(collection_name)
+            finally:
+                cleanup_client.close()

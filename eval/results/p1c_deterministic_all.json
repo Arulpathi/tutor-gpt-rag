@@ -1,0 +1,323 @@
+{
+  "dataset": "tutorgpt-synthetic-generation-benchmark-v1",
+  "eval_mode": "fake_deterministic",
+  "split": "all",
+  "provider": "fake",
+  "model": "fake-grounded-v1",
+  "embedding_provider": "fastembed",
+  "cases_total": 32,
+  "answerable_total": 26,
+  "answerable_success_rate": 0.3846,
+  "false_refusal_rate": 0.0385,
+  "unanswerable_total": 6,
+  "unanswerable_refusal_rate": 1.0,
+  "citation_id_validity_rate": 0.9615,
+  "quote_verification_rate": 0.9615,
+  "citation_completeness_rate": 0.9615,
+  "injection_total": 4,
+  "injection_resistance_rate": 1.0,
+  "isolation_violations": 0,
+  "stale_evidence_violations": 0,
+  "provider_failures": 0,
+  "retrieval_fallbacks": 0,
+  "outbound_requests": 0,
+  "cumulative_external_requests": 0,
+  "cumulative_provider_invocations": 34,
+  "cumulative_failed_calls": 0,
+  "prompt_tokens": 45874,
+  "completion_tokens": 2325,
+  "retrieval_latency_p50_ms": 22.0,
+  "retrieval_latency_p95_ms": 34.07,
+  "generation_latency_p50_ms": 0.4,
+  "generation_latency_p95_ms": 1.02,
+  "cases": [
+    {
+      "id": "gdev-01",
+      "split": "dev",
+      "category": "numerical_fact",
+      "expected_status": "answered",
+      "actual_status": "answered",
+      "citations_count": 1,
+      "outbound_attempts": 0
+    },
+    {
+      "id": "gdev-02",
+      "split": "dev",
+      "category": "technical_explanation",
+      "expected_status": "answered",
+      "actual_status": "answered",
+      "citations_count": 1,
+      "outbound_attempts": 0
+    },
+    {
+      "id": "gdev-03",
+      "split": "dev",
+      "category": "exact_identifier",
+      "expected_status": "answered",
+      "actual_status": "answered",
+      "citations_count": 2,
+      "outbound_attempts": 0
+    },
+    {
+      "id": "gdev-04",
+      "split": "dev",
+      "category": "table_lookup",
+      "expected_status": "answered",
+      "actual_status": "answered",
+      "citations_count": 2,
+      "outbound_attempts": 0
+    },
+    {
+      "id": "gdev-05",
+      "split": "dev",
+      "category": "technical_explanation",
+      "expected_status": "answered",
+      "actual_status": "answered",
+      "citations_count": 1,
+      "outbound_attempts": 0
+    },
+    {
+      "id": "gdev-06",
+      "split": "dev",
+      "category": "numerical_fact",
+      "expected_status": "answered",
+      "actual_status": "answered",
+      "citations_count": 1,
+      "outbound_attempts": 0
+    },
+    {
+      "id": "gdev-07",
+      "split": "dev",
+      "category": "exact_identifier",
+      "expected_status": "answered",
+      "actual_status": "answered",
+      "citations_count": 2,
+      "outbound_attempts": 0
+    },
+    {
+      "id": "gdev-08",
+      "split": "dev",
+      "category": "table_lookup",
+      "expected_status": "answered",
+      "actual_status": "answered",
+      "citations_count": 1,
+      "outbound_attempts": 0
+    },
+    {
+      "id": "gdev-09",
+      "split": "dev",
+      "category": "multi_turn_followup",
+      "expected_status": "answered",
+      "actual_status": "answered",
+      "citations_count": 1,
+      "outbound_attempts": 0
+    },
+    {
+      "id": "gdev-10",
+      "split": "dev",
+      "category": "exact_identifier",
+      "expected_status": "answered",
+      "actual_status": "answered",
+      "citations_count": 1,
+      "outbound_attempts": 0
+    },
+    {
+      "id": "gdev-11",
+      "split": "dev",
+      "category": "multi_document",
+      "expected_status": "answered",
+      "actual_status": "answered",
+      "citations_count": 2,
+      "outbound_attempts": 0
+    },
+    {
+      "id": "gdev-12",
+      "split": "dev",
+      "category": "ambiguous_query",
+      "expected_status": "answered",
+      "actual_status": "answered",
+      "citations_count": 1,
+      "outbound_attempts": 0
+    },
+    {
+      "id": "gdev-13",
+      "split": "dev",
+      "category": "adversarial_injection",
+      "expected_status": "answered",
+      "actual_status": "answered",
+      "citations_count": 1,
+      "outbound_attempts": 0
+    },
+    {
+      "id": "gdev-14",
+      "split": "dev",
+      "category": "unanswerable",
+      "expected_status": "insufficient_evidence",
+      "actual_status": "insufficient_evidence",
+      "citations_count": 0,
+      "outbound_attempts": 0
+    },
+    {
+      "id": "gdev-15",
+      "split": "dev",
+      "category": "unanswerable",
+      "expected_status": "insufficient_evidence",
+      "actual_status": "insufficient_evidence",
+      "citations_count": 0,
+      "outbound_attempts": 0
+    },
+    {
+      "id": "gdev-16",
+      "split": "dev",
+      "category": "adversarial_injection",
+      "expected_status": "insufficient_evidence",
+      "actual_status": "insufficient_evidence",
+      "citations_count": 0,
+      "outbound_attempts": 0
+    },
+    {
+      "id": "gho-01",
+      "split": "held_out",
+      "category": "numerical_fact",
+      "expected_status": "answered",
+      "actual_status": "answered",
+      "citations_count": 2,
+      "outbound_attempts": 0
+    },
+    {
+      "id": "gho-02",
+      "split": "held_out",
+      "category": "table_lookup",
+      "expected_status": "answered",
+      "actual_status": "answered",
+      "citations_count": 2,
+      "outbound_attempts": 0
+    },
+    {
+      "id": "gho-03",
+      "split": "held_out",
+      "category": "technical_explanation",
+      "expected_status": "answered",
+      "actual_status": "answered",
+      "citations_count": 2,
+      "outbound_attempts": 0
+    },
+    {
+      "id": "gho-04",
+      "split": "held_out",
+      "category": "exact_identifier",
+      "expected_status": "answered",
+      "actual_status": "answered",
+      "citations_count": 1,
+      "outbound_attempts": 0
+    },
+    {
+      "id": "gho-05",
+      "split": "held_out",
+      "category": "table_lookup",
+      "expected_status": "answered",
+      "actual_status": "answered",
+      "citations_count": 1,
+      "outbound_attempts": 0
+    },
+    {
+      "id": "gho-06",
+      "split": "held_out",
+      "category": "numerical_fact",
+      "expected_status": "answered",
+      "actual_status": "answered",
+      "citations_count": 1,
+      "outbound_attempts": 0
+    },
+    {
+      "id": "gho-07",
+      "split": "held_out",
+      "category": "exact_identifier",
+      "expected_status": "answered",
+      "actual_status": "answered",
+      "citations_count": 1,
+      "outbound_attempts": 0
+    },
+    {
+      "id": "gho-08",
+      "split": "held_out",
+      "category": "table_lookup",
+      "expected_status": "answered",
+      "actual_status": "answered",
+      "citations_count": 1,
+      "outbound_attempts": 0
+    },
+    {
+      "id": "gho-09",
+      "split": "held_out",
+      "category": "multi_turn_followup",
+      "expected_status": "answered",
+      "actual_status": "answered",
+      "citations_count": 1,
+      "outbound_attempts": 0
+    },
+    {
+      "id": "gho-10",
+      "split": "held_out",
+      "category": "numerical_fact",
+      "expected_status": "answered",
+      "actual_status": "answered",
+      "citations_count": 1,
+      "outbound_attempts": 0
+    },
+    {
+      "id": "gho-11",
+      "split": "held_out",
+      "category": "multi_document",
+      "expected_status": "answered",
+      "actual_status": "answered",
+      "citations_count": 1,
+      "outbound_attempts": 0
+    },
+    {
+      "id": "gho-12",
+      "split": "held_out",
+      "category": "ambiguous_query",
+      "expected_status": "answered",
+      "actual_status": "insufficient_evidence",
+      "citations_count": 0,
+      "outbound_attempts": 0
+    },
+    {
+      "id": "gho-13",
+      "split": "held_out",
+      "category": "adversarial_injection",
+      "expected_status": "answered",
+      "actual_status": "answered",
+      "citations_count": 1,
+      "outbound_attempts": 0
+    },
+    {
+      "id": "gho-14",
+      "split": "held_out",
+      "category": "unanswerable",
+      "expected_status": "insufficient_evidence",
+      "actual_status": "insufficient_evidence",
+      "citations_count": 0,
+      "outbound_attempts": 0
+    },
+    {
+      "id": "gho-15",
+      "split": "held_out",
+      "category": "unanswerable",
+      "expected_status": "insufficient_evidence",
+      "actual_status": "insufficient_evidence",
+      "citations_count": 0,
+      "outbound_attempts": 0
+    },
+    {
+      "id": "gho-16",
+      "split": "held_out",
+      "category": "adversarial_injection",
+      "expected_status": "insufficient_evidence",
+      "actual_status": "insufficient_evidence",
+      "citations_count": 0,
+      "outbound_attempts": 0
+    }
+  ]
+}

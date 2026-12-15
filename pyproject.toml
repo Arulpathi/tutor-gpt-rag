@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tutor-gpt-rag"
-version = "0.3.0"
+version = "0.4.0"
 description = "Citation-grounded AI document intelligence and RAG backend."
 readme = "README.md"
 requires-python = ">=3.12"

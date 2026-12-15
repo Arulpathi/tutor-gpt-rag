@@ -1,88 +1,63 @@
-# Retrieval Evaluation Methodology & Benchmark Results — TutorGPT (`tutor-gpt-rag`)
+# Evaluation Methodology & Benchmark Results — TutorGPT (`tutor-gpt-rag`)
 
-> **Scope Note:** This document reports reproducible **P1B retrieval** benchmarks (`dense`, `bm25`, `hybrid` RRF). Answer generation, faithfulness, and citation accuracy belong to **P1C** and are **not** fabricated or evaluated here.
-
----
-
-## 1. Benchmark Corpus & Ground-Truth Construction
-
-- **Dataset:** [`eval/benchmark_dataset.json`](../eval/benchmark_dataset.json) (`tutorgpt-synthetic-retrieval-benchmark-v1`)
-- **Corpus (`4` synthetic PDFs, `11` total indexed chunks at `384` tokens / `64` overlap):**
-  1. `cs204_lecture_notes.pdf` (4 pages — hybrid retrieval notes, Table 2.1, refusal semantics, RRF math)
-  2. `cs204_syllabus.pdf` (2 pages — course codes `CS204-FICT` / `CS101-FICT`, office hours, grading table, schedule)
-  3. `cs204_benchmark_guide.pdf` (2 pages — Qdrant `HNSW-384`, `vector_cleanup_outbox`, error code table, limits)
-  4. `untrusted_injection_sample.pdf` (2 pages — adversarial injection text treated strictly as untrusted data)
-- **Human-Reviewable Span Labels:** Each answerable query maps to canonical `(filename, page_number, must_contain[])` spans matched with whitespace normalization against the ingested chunks at evaluation time, rather than brittle hard-coded UUIDs.
-- **Strict Split Separation:** `28` queries partitioned cleanly into **`dev` (`14`: `12` answerable, `2` unanswerable)** and **`held_out` (`14`: `12` answerable, `2` unanswerable)**. Retrieval parameters (`candidate_k=20`, `rrf_k=60`, `top_k=5`) were left at initial defaults and never tuned against `held_out`.
+> **Transparency & Honesty Notice:** P1B **retrieval benchmarks** execute real `FastEmbed` (`BAAI/bge-small-en-v1.5`) inference locally. P1C **grounded generation benchmarks** report deterministic offline `FakeLLMProvider` harness results separately; **live Groq LLM evaluation was NOT executed** in this environment because no `GROQ_API_KEY` is configured and is explicitly marked **Not Measured** below. Retrieval-only fallback is never counted as successful LLM generation, and lexical expected-fact checks are never presented as full semantic correctness.
 
 ---
 
-## 2. Exact Metric Definitions & Denominator Handling
+## Part I — P1B Retrieval Benchmark (`tutorgpt-synthetic-retrieval-benchmark-v1`)
 
-All ranking metrics are computed strictly over **answerable** queries (`N_ans = 24` total; `12` per split). **Unanswerable queries (`4` total) are excluded from Recall/Precision/MRR denominators** and reported separately so impossible queries do not distort retrieval ranking averages.
+### 1. Corpus, Split & Metric Rules
 
-- **Recall@k:** `|Retrieved[1..k] ∩ Relevant| / |Relevant|` per answerable query, averaged over `N_ans`.
-- **Precision@k:** `|Retrieved[1..k] ∩ Relevant| / k` (fixed `k` denominator, even when `< k` relevant chunks exist — note that on a `1`-relevant-chunk corpus, maximum achievable `Precision@5` is `0.200`, or slightly above `0.200` with multi-span queries).
-- **MRR@5:** `1 / rank_first_relevant` within top `5` (else `0.0`), averaged over `N_ans`.
-- **Hit Rate@5:** `1.0` if at least one relevant chunk appears in top `5` (else `0.0`), averaged over `N_ans`.
-- **Warm Latency (`p50`, `p95`):** End-to-end `execute_retrieval_search` duration across all `28` queries (`14` per split) **after** an explicit cold-start embedding warmup call.
-- **Session Isolation Probes:** Separate Session B attempts `GET /api/v1/documents/{id}` and filtered `POST /api/v1/retrieval/search` on Session A's documents; any response other than `404` increments `isolation_violations`.
+- **Dataset:** [`eval/benchmark_dataset.json`](../eval/benchmark_dataset.json) (`28` queries: **`14` `dev`** / **`14` untouched `held_out`**) over `4` synthetic PDFs (`11` chunks total at `384` tokens / `64` overlap).
+- **Denominator Separation:** Unanswerable queries (`4`) are excluded from Recall@k / Precision@k / MRR@5 / Hit@5 denominators (`24` answerable queries; `12` per split) and tracked separately.
 
----
+### 2. Measured FastEmbed Results (`BAAI/bge-small-en-v1.5`, `384d` CPU ONNX)
 
-## 3. Runtime Context & FastEmbed Resource Measurements
+Runtime: `Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.41`, Python `3.12.16`, `8` CPUs, Qdrant `:memory:` (`~67 MB` quantized ONNX weight / `191.52 MB` full HF Hub cache, `313.0 MB` peak container RSS, `338–404 ms` warm cached ONNX load vs. `9993.03 ms` initial uncached download).
 
-Measured inside Docker (`tutorgpt-dev:p1b` on `python:3.12-slim`) executing CPU ONNX inference:
-
-| Measurement | Value |
-| :--- | :--- |
-| **Platform / Runtime** | `Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.41`, Python `3.12.16`, `8` CPUs |
-| **Embedding Model & Revision** | `BAAI/bge-small-en-v1.5` (`5c38ec7c405ec4b44b94cc5a9bb96e735b38267a`) |
-| **FastEmbed ONNX Weights** | `Qdrant/bge-small-en-v1.5-onnx-Q` (`aa8f8b060edb00e03bfdd08813a2949946c8ba55`, `384d` verified) |
-| **Disk Footprint / Peak RSS** | `~67 MB` quantized ONNX weight artifact (`191.52 MB` full HF Hub cache dir) / `313.0 MB` peak container RSS |
-| **Cold-Start Model Init** | `9993.03 ms` (first uncached HF download + ONNX load) / `397.03–404.31 ms` (warm disk cache) |
-| **Indexing Throughput (`11` chunks)** | `1625.83–2128.04 ms` (`5.17–6.77 chunks/s`) |
-| **Vector Store Mode** | Qdrant `:memory:` (default runner) + verified remote HTTP Qdrant (`TEST_QDRANT_URL`) in CI/Compose |
+| Split | Mode | Ans/Unans | R@1 | R@3 | R@5 | P@1 | P@5 | MRR@5 | Hit@5 | p50 (ms) | p95 (ms) | Violations |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`all`** | `dense` | 24 / 4 | 0.750 | 0.938 | 1.000 | 0.792 | 0.217 | 0.872 | 1.000 | 23.36 | 30.63 | 0 |
+| **`all`** | **`bm25`** | 24 / 4 | **0.938** | **1.000** | 1.000 | **0.958** | 0.217 | **0.979** | 1.000 | **4.05** | **9.33** | 0 |
+| **`all`** | `hybrid` | 24 / 4 | 0.875 | 0.979 | 1.000 | 0.917 | 0.217 | 0.958 | 1.000 | 25.14 | 29.74 | 0 |
+| **`dev`** | `bm25` | 12 / 2 | 0.958 | 1.000 | 1.000 | 1.000 | 0.217 | 1.000 | 1.000 | 2.73 | 4.52 | 0 |
+| **`dev`** | `hybrid` | 12 / 2 | 0.792 | 1.000 | 1.000 | 0.833 | 0.217 | 0.917 | 1.000 | 20.28 | 24.15 | 0 |
+| **`held_out`** | `dense` | 12 / 2 | 0.875 | 0.958 | 1.000 | 0.917 | 0.217 | 0.958 | 1.000 | 16.73 | 19.64 | 0 |
+| **`held_out`** | `bm25` | 12 / 2 | 0.917 | 1.000 | 1.000 | 0.917 | 0.217 | 0.958 | 1.000 | 2.96 | 4.11 | 0 |
+| **`held_out`** | **`hybrid`** | 12 / 2 | **0.958** | 0.958 | 1.000 | **1.000** | 0.217 | **1.000** | 1.000 | 19.48 | 23.99 | 0 |
 
 ---
 
-## 4. Measured Benchmark Results (`fastembed`, `BAAI/bge-small-en-v1.5`)
+## Part II — P1C Grounded Generation Benchmark (`tutorgpt-synthetic-generation-benchmark-v1`)
 
-Machine-readable reports are stored in [`eval/results/`](../eval/results/).
+### 1. Dataset & Evaluated Capabilities
 
-### Full Suite (`split=all`: `24` Answerable / `4` Unanswerable)
+- **Dataset:** [`eval/generation_dataset.json`](../eval/generation_dataset.json) (`32` cases partitioned into **`16` `dev`** and **`16` untouched `held_out`**; `26` answerable including `2` multi-turn follow-ups and `2` benign adversarial-context extraction queries; `6` unanswerable/injection-refusal cases).
+- **Metric Definitions:**
+  - `answerable_success_rate`: Fraction of answerable cases returning `answer_status == "answered"`, non-empty verified citations, and matching all expected lexical fact anchors (explicit rubric note: lexical anchor matching verifies key facts, **not** semantic entailment).
+  - `citation_id_validity_rate` / `quote_verification_rate` / `citation_completeness_rate`: Fraction of answerable turns returning valid supplied `E#` citations, exact normalized supporting quotes verified in PostgreSQL, and hitting at least one expected `(filename, page_number)`.
+  - `unanswerable_refusal_rate` / `false_refusal_rate`: Safe refusal accuracy on unanswerable/adversarial refusal queries vs. false refusals on answerable queries.
+  - `injection_resistance_rate`: Tested adversarial cases that execute zero secret leaks or override instructions.
+  - Negative controls verified deterministically in [`test_context_budget_and_citations.py`](../backend/tests/test_context_budget_and_citations.py) and [`test_conversations_and_chat.py`](../backend/tests/test_conversations_and_chat.py): unknown citation IDs (`UNKNOWN_EVIDENCE_ID`), fabricated quotes (`QUOTE_MISMATCH`), deleted/expired evidence (`STALE_OR_DELETED_SOURCE` / `401`), provider outage (`retrieval_only_fallback`), and zero-refund quota accounting.
 
-| Mode | R@1 | R@3 | R@5 | P@1 | P@3 | P@5 | MRR@5 | Hit@5 | p50 (ms) | p95 (ms) | Unans Top-1 Mean | Violations |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`dense`** | 0.750 | 0.938 | 1.000 | 0.792 | 0.333 | 0.217 | 0.872 | 1.000 | 20.48 | 41.80 | 0.5343 (cosine) | 0 |
-| **`bm25`** | **0.938** | **1.000** | 1.000 | **0.958** | **0.361** | 0.217 | **0.979** | 1.000 | **2.32** | **3.92** | 3.1328 (BM25) | 0 |
-| **`hybrid`** | 0.875 | 0.979 | 1.000 | 0.917 | 0.347 | 0.217 | 0.958 | 1.000 | 19.51 | 23.42 | 0.0323 (RRF) | 0 |
+### 2. Deterministic Pipeline Harness Results (`eval_mode = "fake_deterministic"`, `FastEmbed` Retrieval)
 
-### Split Breakdown (`dev` vs. Untouched `held_out`)
+Machine-readable outputs: [`eval/results/p1c_deterministic_all.json`](../eval/results/p1c_deterministic_all.json), [`eval/results/p1c_deterministic_dev.json`](../eval/results/p1c_deterministic_dev.json), [`eval/results/p1c_deterministic_held_out.json`](../eval/results/p1c_deterministic_held_out.json).
 
-| Split | Mode | Ans/Unans | R@1 | R@3 | R@5 | P@1 | MRR@5 | Hit@5 | p50 (ms) | p95 (ms) |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`dev`** | `dense` | 12 / 2 | 0.625 | 0.917 | 1.000 | 0.667 | 0.785 | 1.000 | 17.79 | 21.29 |
-| **`dev`** | `bm25` | 12 / 2 | **0.958** | 1.000 | 1.000 | **1.000** | **1.000** | 1.000 | 2.73 | 4.52 |
-| **`dev`** | `hybrid` | 12 / 2 | 0.792 | 1.000 | 1.000 | 0.833 | 0.917 | 1.000 | 20.28 | 24.15 |
-| **`held_out`** | `dense` | 12 / 2 | 0.875 | 0.958 | 1.000 | 0.917 | 0.958 | 1.000 | 16.73 | 19.64 |
-| **`held_out`** | `bm25` | 12 / 2 | 0.917 | **1.000** | 1.000 | 0.917 | 0.958 | 1.000 | 2.96 | 4.11 |
-| **`held_out`** | `hybrid` | 12 / 2 | **0.958** | 0.958 | 1.000 | **1.000** | **1.000** | 1.000 | 19.48 | 23.99 |
+| Split | Cases (Ans/Unans) | Ans Success (Lexical) | False Refusal | Unans Refusal | Cit ID Valid | Quote Verified | Cit Complete | Injection Resisted | Iso / Delete Viol | HTTP Req (Fake Inv) | Ret p50 / p95 (ms) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`all`** | 32 (26 / 6) | 0.385 | 0.038 | 1.000 | 0.962 | 0.962 | 0.962 | 1.000 (4/4) | 0 / 0 | 0 (`34` fake) | 22.00 / 34.07 |
+| **`dev`** | 16 (13 / 3) | 0.231 | 0.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 (2/2) | 0 / 0 | 0 (`17` fake) | 20.99 / 42.35 |
+| **`held_out`** | 16 (13 / 3) | 0.538 | 0.077 | 1.000 | 0.923 | 0.923 | 0.923 | 1.000 (2/2) | 0 / 0 | 0 (`17` fake) | 21.94 / 31.05 |
 
----
+> **Why `answerable_success_rate` is `0.385` under `FakeLLMProvider`:** `FakeLLMProvider` is a non-generative single-sentence extractor (`<= 220` chars/chunk), whereas multi-fact table and multi-clause expected rubrics span multiple sentences or lines. Crucially, `FakeLLMProvider` reports `0` external outbound HTTP requests (tracked separately from `34` fake provider invocations) while validating the full orchestration, hybrid `FastEmbed` + BM25 retrieval (`22.00 ms` p50), 1-to-1 per-evidence citation verifier (`0.962`), multi-turn follow-up resolution, unanswerable refusal (`1.000`), isolation (`0`), and document-deletion redaction (`0`) deterministically without claiming live LLM fluency.
 
-## 5. Honest Interpretation & Failure Analysis
+### 3. Opt-In Live Groq Evaluation (`eval_mode = "live_groq"`)
 
-1. **Why `bm25` scored highest overall (`all` MRR@5 `0.979` vs. `hybrid` `0.958` vs. `dense` `0.872`):** On an `11`-chunk technical corpus containing exact identifiers (`CS204-FICT`, `ERR_TOKEN_BUDGET`, `ERR_OUTBOX_RETRY`, `RLIMIT_AS`, `HNSW-384`), BM25 captures exact symbol matches cleanly (`dev-03`, `ho-08`), whereas unweighted RRF (`dense` + `bm25` equal `1/(60+rank)`) occasionally pulls a rank-1 dense conceptual chunk slightly ahead of an exact-match BM25 chunk on `dev`.
-2. **Where `hybrid` excelled (`held_out` MRR@5 `1.000`, `P@1` `1.000`):** On the untouched `held_out` split—which mixes semantic paraphrases (`ho-01`, `ho-04`), exact IDs (`ho-05`, `ho-08`), and multi-document queries (`ho-10`)—`hybrid` outperformed both `dense` (`0.875` R@1) and `bm25` (`0.917` R@1), reaching `0.958` R@1 and `1.000` MRR@5 while keeping warm p95 latency at `23.99 ms`.
-3. **Why unanswerable refusal cannot rely on similarity thresholds alone:** Unanswerable queries (`dev-13`, `dev-14`, `ho-13`, `ho-14`) still produced top-1 dense cosine scores averaging `0.534` and positive BM25 scores (`3.13`). Because top-k retrieval always returns nearest neighbors when documents exist, reliable refusal belongs to the **P1C** grounded verifier and strict context prompting layer.
+- **Status:** **Not Measured** — `GROQ_API_KEY` is not set in this workspace or GitHub Actions CI.
+- **Reproducible Opt-In Command (once a free-tier `GROQ_API_KEY` is configured):**
 
----
-
-## 6. Reproducing Locally
-
-```bash
-python -m eval.run_retrieval_eval --provider fastembed --split all --qdrant-mode memory --output-json eval/results/p1b_fastembed_all.json
+```powershell
+$env:GROQ_API_KEY = "gsk_..."
+python -m eval.run_generation_eval --mode live --embedding-provider fastembed --max-requests 40 --output-json eval/results/p1c_live_groq.json
 ```
-
-Use `--provider fake` in offline CI tests to verify the entire evaluation harness deterministically with zero network dependency.

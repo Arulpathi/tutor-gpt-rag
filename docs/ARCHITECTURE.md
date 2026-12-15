@@ -6,13 +6,13 @@ TutorGPT is a **modular monolith Python 3.12 + FastAPI backend** designed to pai
 
 | Package | Responsibility | Current State |
 | :--- | :--- | :--- |
-| `core/` | Settings validation & PostgreSQL URL normalization (`config.py`), defense-in-depth redacting JSON logging (`logging.py`), sanitized error envelopes (`errors.py`), bounded sliding-window rate limiter (`rate_limit.py`), session/CSRF/recovery auth (`security.py`) | Implemented (P0–P1B) |
-| `api/routes/` | `health.py` (`/health`, `/ready`), `sessions.py` (`/api/v1/sessions*`), `documents.py` (`/api/v1/documents*`, `/index`), `retrieval.py` (`/api/v1/retrieval/search`) | Implemented (P0–P1B) |
-| `schemas/` | Pydantic v2 contracts (`health.py`, `errors.py`, `sessions.py`, `documents.py`, `retrieval.py`) | Implemented (P0–P1B) |
-| `storage/` | SQLAlchemy 2.x ORM (`models.py`, `database.py`), Alembic migrations (`0001`, `0002`), `QdrantVectorStore` (`vector_store.py`), and `vector_cleanup_outbox` (`outbox.py`) | Implemented (P1A–P1B) |
+| `core/` | Settings validation & PostgreSQL URL normalization (`config.py`), defense-in-depth redacting JSON logging (`logging.py`), sanitized error envelopes (`errors.py`), bounded sliding-window rate limiter (`rate_limit.py`), session/CSRF/recovery auth (`security.py`) | Implemented (P0–P1C) |
+| `api/routes/` | `health.py`, `sessions.py`, `documents.py`, `retrieval.py`, `conversations.py` (`/api/v1/conversations*`, `/api/v1/chat`) | Implemented (P0–P1C) |
+| `schemas/` | Pydantic v2 contracts (`health.py`, `errors.py`, `sessions.py`, `documents.py`, `retrieval.py`, `conversations.py`) | Implemented (P0–P1C) |
+| `storage/` | SQLAlchemy 2.x ORM (`models.py`, `database.py`), Alembic migrations (`0001`–`0003`), `QdrantVectorStore` (`vector_store.py`), and `vector_cleanup_outbox` (`outbox.py`) | Implemented (P1A–P1C) |
 | `ingestion/` | Streaming upload validation (`validation.py`), isolated `pypdf` subprocess parser (`pdf_parser.py`, `pdf_worker.py`), offline `BAAI/bge-small-en-v1.5` WordPiece chunker (`chunker.py`) | Implemented (P1A) |
-| `providers/` | Modular `EmbeddingProvider`, lazy CPU ONNX `FastEmbedEmbeddingProvider`, `FakeEmbeddingProvider` (`embeddings.py`); Groq LLM provider planned P1C | Embeddings Implemented (P1B) |
-| `rag/` | Code-preserving Okapi `BM25Index` + bounded `SessionBM25Cache` (`bm25.py`), `fuse_rrf` (`rrf.py`), scoped `execute_retrieval_search` (`retrieval_service.py`); context budgeter & citation verifier planned P1C | Retrieval Implemented (P1B) |
+| `providers/` | `EmbeddingProvider` (FastEmbed ONNX + Fake) (`embeddings.py`) and `LLMProvider` (`GroqLLMProvider` + `FakeLLMProvider`) (`llm.py`) | Implemented (P1B–P1C) |
+| `rag/` | `BM25Index` + LRU cache (`bm25.py`), `fuse_rrf` (`rrf.py`), `retrieval_service.py`, `context_budget.py`, `prompting.py`, `citation_verifier.py`, `chat_service.py` | Implemented (P1B–P1C) |
 
 ---
 
@@ -23,7 +23,8 @@ TutorGPT is a **modular monolith Python 3.12 + FastAPI backend** designed to pai
   - `sessions`: UUID PK, HMAC-SHA256 `token_hash`, `csrf_token`, `expires_at` index, UTC timestamps.
   - `documents`: UUID PK, `session_id` FK (`ON DELETE CASCADE`), `content_sha256` unique per session (`uq_documents_session_content_sha256`), active lifecycle states (`uploaded | parsing | parsed | indexing | ready | failed`), `failure_stage` (`parsing | indexing | NULL`), `indexed_chunk_count`, `embedding_model`, `embedding_version`, `indexed_at` (added in Alembic `0002_p1b_indexing_and_cleanup_outbox`).
   - `document_chunks`: UUID PK, `document_id` FK (`ON DELETE CASCADE`), 1-based `page_number`, `chunk_index`, deterministic `chunk_uid`, canonical `text`, `token_count`, `(char_start, char_end)`. Ownership is not duplicated onto `document_chunks`.
-  - `vector_cleanup_outbox`: Durable PostgreSQL table recording `(session_id, document_id, collection_name, reason, attempts, next_retry_at, last_error)` in the same transaction as document deletions, session deletions/expiries, and failed/interrupted indexing transitions.
+  - `vector_cleanup_outbox`: Durable PostgreSQL table recording `(session_id, document_id, indexing_generation, collection_name, reason, attempts, next_retry_at, last_error)` in the same transaction as document deletions, session deletions/expiries, and failed/interrupted indexing transitions.
+  - `conversations` & `conversation_messages` (Alembic `0003_p1c_conversations`): Session-owned multi-turn Q&A records storing sequence numbers (`1..N`, unique per conversation), role, sanitized content, scoped document UUIDs, `answer_status`, verified `citations_json`, provider telemetry (`outbound_attempts`, tokens, latencies), and consent flag. Cascade deletion removes all conversations/messages when a session is deleted or expires; **deleting any cited document conservatively redacts the entire affected assistant response (`content` -> redacted tombstone, `error_code = SOURCE_DELETED_REDACTED`, all excerpts scrubbed) and excludes that redacted assistant message from future LLM history context.** Consistent `SessionRecord FOR UPDATE -> ConversationRecord FOR UPDATE` row lock ordering plus an in-process `ConversationTurnGuard` prevent concurrent turn corruption and enforce atomic conversation/message quotas across workers.
 
 ---
 
@@ -57,7 +58,27 @@ TutorGPT is a **modular monolith Python 3.12 + FastAPI backend** designed to pai
 
 ---
 
-## 6. Verified Dependency Licenses (PyPI Metadata)
+## 6. Grounded LLM Generation, Context Budgeting & Citation Verification (P1C)
+
+1. **LLM Provider Abstraction (`backend/app/providers/llm.py`):**
+   - `GroqLLMProvider` uses `httpx.Client(transport=HTTPTransport(retries=0), follow_redirects=False)` with lazy initialization and explicit timeouts (`GROQ_TIMEOUT_SECONDS=15.0`).
+   - Verified production Groq model default: **`openai/gpt-oss-20b`** (`131,072` context window, native `json_schema` `strict: true` constrained decoding). Capability map also supports `openai/gpt-oss-120b` (`json_schema` strict) and `llama-3.3-70b-versatile` / `llama-3.1-8b-instant` (`json_object` mode with bounded repair retry).
+   - Every actual external HTTP call (`GroqLLMProvider` initial attempt, transient retry, or JSON repair retry) reserves quota immediately before transmission (`outbound_llm:global`) **with zero refunds**; `FakeLLMProvider` reports `external_http_attempts = 0` separately from `fake_invocations` and `provider_invocations`.
+2. **Model-Aware Context Budgeting (`context_budget.py`):**
+   - Uses a dedicated conservative estimator (`ceil(max(chars/3.2, units*1.35)) + 4` + message overhead) rather than the BGE WordPiece embedding tokenizer (approximate; not an exact Groq BPE tokenizer).
+   - Deduplicates chunks, estimates post-escaped XML blocks (`escape_untrusted_text`), admits **whole chunks only** within `CHAT_EVIDENCE_MAX_TOKENS=3000`, accounts for `ANSWER_JSON_SCHEMA` + `GROQ_MAX_OUTPUT_TOKENS=700` + `512`-token safety margin, and re-validates complete serialized prompt messages (including JSON repair prompts) via `validate_serialized_prompt_budget` before every LLM invocation.
+3. **Multi-Turn Follow-Up & Prompt Boundaries (`prompting.py`, `chat_service.py`):**
+   - Short or anaphoric follow-ups deterministically combine the previous non-redacted user turn with the current query before running hybrid retrieval (zero extra LLM query-rewriting calls).
+   - Untrusted evidence and prior conversation history are escaped (`&`, `<`, `>`, `"`) inside `<evidence id="E1" ...>` and `<conversation_history>` tags; the model has zero tools, file access, or secret access.
+4. **Deterministic Citation Verification & Authorization Linearization (`citation_verifier.py`, `chat_service.py`):**
+   - Validates JSON schema (`status`: `answered | insufficient_evidence`, `segments[]` with explicit 1-to-1 `citations: [{evidence_id, quote}]`).
+   - Verifies each quote occurs inside **its own explicitly paired `evidence_id` chunk** (rejecting cross-chunk or mismatched quotes), plus PostgreSQL session expiry, document readiness, and `(embedding_model, embedding_version)`.
+   - Revalidates authorization and chunk availability immediately before every external HTTP attempt, immediately before retrieval-only fallback, and transactionally at PostgreSQL commit (`SessionRecord FOR UPDATE -> ConversationRecord FOR UPDATE`). Once an external HTTP payload is sent to Groq, in-flight transmission cannot be recalled, but commit linearization ensures deleted/expired data is never persisted or returned.
+   - **Important Honesty Note:** Deterministic verification guarantees per-citation ID validity, quote presence, and live PostgreSQL authorization—it **cannot prove semantic entailment** or make the system hallucination-free.
+
+---
+
+## 7. Verified Dependency Licenses (PyPI Metadata)
 
 | Package | Verified License | Scope | Notes |
 | :--- | :--- | :--- | :--- |

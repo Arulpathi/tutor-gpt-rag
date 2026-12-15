@@ -1,40 +1,43 @@
 # Engineering Interview Guide — TutorGPT (`tutor-gpt-rag`)
 
-Concise architectural explanations and measured tradeoffs for AI Engineer, Applied AI Engineer, and Python Backend Engineer interviews.
+Concise architectural explanations, failure modes, and measured tradeoffs for AI Engineer, Applied AI Engineer, and Python Backend Engineer interviews.
 
 ---
 
-## 1. Why FastEmbed ONNX + `BAAI/bge-small-en-v1.5` instead of PyTorch or Paid APIs?
+## 1. Why `FastEmbed` ONNX + `openai/gpt-oss-20b` Over Custom `httpx` Instead of LangChain / PyTorch?
 
-- **Decision:** CPU ONNX inference via `fastembed==0.10.0` (`Qdrant/bge-small-en-v1.5-onnx-Q`, 384 dims) behind an `EmbeddingProvider` interface.
-- **Measured Tradeoff:** Eliminates PyTorch (~1.5+ GB image bloat) and third-party embedding API costs/rate limits. Measured peak container RSS was `313.0 MB` with `~67 MB` quantized ONNX weight artifact (`191.52 MB` HF Hub cache) and `16–24 ms` warm query latency on 8 CPUs.
-- **Important Detail Caught in Code Review:** `fastembed`'s `OnnxTextEmbedding` does **not** automatically prepend BGE's retrieval instruction (`"Represent this sentence for searching relevant passages: "`). We explicitly prepend it once in `embed_query()` (with `apply_query_prefix()` preventing double-prefixing) while leaving `embed_passages()` unprefixed, and enforce a `512`-token ceiling (`validate_token_budget`) using `tokenizers` so chunks never truncate silently.
-
----
-
-## 2. Why Dual Storage (PostgreSQL Authoritative + Qdrant Vectors) Without Distributed 2PC?
-
-- **PostgreSQL** owns sessions, document states (`uploaded -> parsing -> parsed -> indexing -> ready | failed`), ownership ACLs, and canonical chunk text (`document_chunks`).
-- **Qdrant** stores **only** `384d` cosine vectors + minimal metadata payload (`session_id`, `document_id`, `chunk_id`, `page_number`, `chunk_index`, model/version)—**no raw text is duplicated in Qdrant**.
-- **Failure & Consistency Strategy:** Two separate stores lack distributed atomicity. Instead of pretending we have distributed transactions:
-  1. Point IDs use deterministic `uuid5(NAMESPACE_URL, f"tutorgpt:chunk:{chunk_id}")`, making retries idempotent without duplicate points.
-  2. Document deletion, session expiry, and failed/interrupted indexing enqueue a durable `vector_cleanup_outbox` record inside the PostgreSQL transaction, execute Qdrant deletion post-commit, and retry with exponential backoff (`5s`..`300s`).
-  3. **Authoritative Read-Time Revalidation:** Every retrieved Qdrant `chunk_id` is re-queried against PostgreSQL joining `DocumentRecord` (`session_id == current_session.id AND status == 'ready'`). Even if Qdrant temporarily holds an orphan or deleted vector before outbox drains, stale evidence can **never** reach callers.
+- **Embeddings (`fastembed` + `Qdrant/bge-small-en-v1.5-onnx-Q`):** Eliminates PyTorch (~1.5+ GB) while keeping CPU RSS at `313.0 MB` and warm query latency at `16–25 ms`. Because `fastembed.TextEmbedding` exposes no `revision=` argument, we explicitly resolve `huggingface_hub.snapshot_download(repo_id=..., revision=...)` first and load via `specific_model_path` + `local_files_only=True`.
+- **LLM Client (`httpx.Client(transport=HTTPTransport(retries=0))` vs. SDK):** Calling Groq's OpenAI-compatible Chat Completions API directly via already-audited `httpx==0.29.0` avoids hidden SDK retry loops that silently double API consumption or mask latency.
+- **Groq Model & Structured Output Registry:** Verified Groq model `openai/gpt-oss-20b` (`131,072` context) supports native `response_format: {type: "json_schema", strict: true}`, whereas `llama-3.1-8b-instant` / `llama-3.3-70b-versatile` use `json_object` mode paired with bounded schema validation + at most one repair attempt.
 
 ---
 
-## 3. Why Hybrid BM25 + Dense + Reciprocal Rank Fusion (`k=60`)?
+## 2. Why Dual Storage (PostgreSQL + Qdrant) Without 2PC, and Generation-Fenced Outbox Cleanup?
 
-- **Dense limitation:** Semantic embeddings smooth over exact course codes (`CS204-FICT`), error constants (`ERR_TOKEN_BUDGET`), and version tokens (`v1.5`).
-- **BM25 limitation:** Pure lexical matching misses conceptual paraphrases (e.g., asking why chunks don't cross page boundaries vs. reading *"prevents citation drift"*).
-- **Why RRF instead of summing raw scores:** Cosine similarity (`[-1, 1]`) and Okapi BM25 (`[0, +inf)`) live on incompatible, query-dependent scales. RRF fuses 1-based ordinal ranks via `1 / (60 + rank)` cleanly without score normalization calibration, deduplicating candidate chunks first and breaking ties deterministically (`(-rrf_score, min_rank, page_number, chunk_index, chunk_id)`).
-- **Honest Benchmark Lesson:** On our `28`-query synthetic corpus (`11` chunks), `bm25` scored highest overall (`MRR@5 0.979` vs. `hybrid 0.958` vs. `dense 0.872`) due to heavy exact-ID queries in `dev`, whereas `hybrid` achieved **`1.000` MRR@5 (`0.958` R@1)** on untouched `held_out` queries—demonstrating why real evaluation must measure each mode honestly rather than assuming hybrid always wins on every slice.
+- **PostgreSQL** owns sessions, document lifecycles, canonical chunks, conversations, and messages; **Qdrant** owns `384d` cosine vectors with minimal metadata (`session_id`, `document_id`, `indexing_generation`, `embedding_model`, `embedding_version` — zero raw text).
+- **Concurrency Race Prevented in P1B Review:** If Indexing Attempt 1 fails (`generation=1`) and temporarily cannot delete Qdrant vectors, it queues `(doc_id, indexing_generation=1)` in `vector_cleanup_outbox`. When Retry Attempt 2 succeeds (`generation=2`), delayed Attempt 1 cleanup deletes **only** `indexing_generation=1`, leaving Attempt 2 vectors untouched. Moreover, retrieval always finishes with a PostgreSQL query revalidating `SessionRecord.expires_at > now`, `status == "ready"`, active `(embedding_model, embedding_version)`, and `indexing_generation`.
 
 ---
 
-## 4. Security & Reliability Boundaries Worth Highlighting
+## 3. Why Conservative Generation Token Budgeting Instead of Reusing the BGE Tokenizer?
 
-- **No Client-Supplied Authorization:** Anonymous sessions issue 256-bit `secrets.token_urlsafe(32)` tokens stored as HMAC-SHA256 digests (`HttpOnly`, `SameSite=Lax`, CSRF + `Origin`/`Sec-Fetch-Site`).
-- **Uniform Non-Disclosure:** Cross-session access or cross-session `document_ids` filtering always returns `404 DOCUMENT_NOT_FOUND`.
-- **Re-entrant Deadlock Fix Caught During QA:** `QdrantVectorStore.ensure_collection_ready()` called `_get_client()` while holding `threading.Lock()`, which we converted to `threading.RLock()` and caught immediately via in-memory integration tests.
-- **Unbounded Ingestion Guardrails:** Streaming multipart cap (`UploadRequestSizeLimitMiddleware`), killable subprocess PDF parsing (`pdf_worker.py`), atomic `FOR UPDATE` session quota reservation, and bounded session LRU BM25 caching (`100` sessions / `3,000` chunks per session).
+- `BAAI/bge-small-en-v1.5` uses WordPiece (`512` token ceiling), whereas Groq LLMs (`GPT-OSS` / `Llama`) use distinct BPE vocabularies. Reusing BGE WordPiece counts as if they were Groq token counts risks off-by-15–30% prompt overflows on JSON/code symbols.
+- `context_budget.py` uses a dedicated conservative upper-bound estimator (`ceil(max(chars/3.2, symbol_units*1.35)) + 4`), accounts for system prompt, question, `6` recent turns, `3,000` evidence tokens, `700` reserved completion tokens, and `512` safety margin, and admits/drops **whole chunks only** so citation offsets and verbatim quotes remain intact.
+
+---
+
+## 4. How Citation Verification Works — And What It Does NOT Prove
+
+- **What Deterministic Verification Proves (`citation_verifier.py`):**
+  1. Every cited `evidence_id` (`E1..En`) existed in this turn's prompt.
+  2. Every `supporting_quote` actually appears (whitespace-normalized) inside that cited chunk's canonical PostgreSQL text.
+  3. The session has not expired and every cited document is still `ready` in PostgreSQL (rejecting mid-generation deletions or expired sessions).
+  4. Client-returned metadata (`filename`, `page_number`, `char_start`, `char_end`) is always rebuilt from PostgreSQL, never copied from LLM output.
+- **What It Does NOT Prove:** Exact substring matching proves quote existence and source grounding provenance, **not full semantic entailment** (an LLM could quote a valid sentence while subtly over-extrapolating in prose). Claims of "hallucination-free" RAG are intentionally avoided; semantic faithfulness requires live human/LLM-judge evaluation.
+
+---
+
+## 5. Production Reliability, Quotas & Data Lifecycle
+
+- **Zero-Refund Outbound Accounting:** Both logical session turn caps (`20`) and server-wide outbound attempt caps (`120`) decrement **before** every Groq HTTP request—including transient `429`/`503` retries and JSON repair attempts—preventing runaway loops from exhausting free-tier quotas.
+- **Explicit Privacy & Deleted Document Scrubbing:** Groq transmission requires explicit `external_processing_consented=true`. When a user deletes a document (`DELETE /api/v1/documents/{id}`), TutorGPT both enqueues Qdrant deletion and synchronously scrubs historical `citations_json` excerpts (`[Source document deleted]`, `source_deleted=true`) so deleted files do not remain embedded inside stored conversation records.
