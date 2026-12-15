@@ -1,0 +1,286 @@
+{
+  "dataset_name": "tutorgpt-synthetic-retrieval-benchmark-v1",
+  "description": "28 curated synthetic retrieval queries split evenly into dev (14) and held_out (14), using human-reviewable page and text-span evidence annotations.",
+  "corpus_files": [
+    "cs204_lecture_notes.pdf",
+    "cs204_syllabus.pdf",
+    "cs204_benchmark_guide.pdf",
+    "untrusted_injection_sample.pdf"
+  ],
+  "queries": [
+    {
+      "id": "dev-01",
+      "split": "dev",
+      "category": "numerical_fact",
+      "answerable": true,
+      "query": "What latency budget is reserved for lexical and vector retrieval before context assembly?",
+      "relevant_spans": [
+        {"filename": "cs204_lecture_notes.pdf", "page_number": 1, "must_contain": ["250 milliseconds", "latency budget"]}
+      ]
+    },
+    {
+      "id": "dev-02",
+      "split": "dev",
+      "category": "technical_terminology",
+      "answerable": true,
+      "query": "How many tokens of overlap within a page preserve cross-sentence continuity?",
+      "relevant_spans": [
+        {"filename": "cs204_lecture_notes.pdf", "page_number": 1, "must_contain": ["64-token overlap"]}
+      ]
+    },
+    {
+      "id": "dev-03",
+      "split": "dev",
+      "category": "exact_identifier",
+      "answerable": true,
+      "query": "ERR_TOKEN_BUDGET and hyphenated configuration flags",
+      "relevant_spans": [
+        {"filename": "cs204_lecture_notes.pdf", "page_number": 1, "must_contain": ["ERR_TOKEN_BUDGET"]}
+      ]
+    },
+    {
+      "id": "dev-04",
+      "split": "dev",
+      "category": "table_lookup",
+      "answerable": true,
+      "query": "According to Table 2.1, what is the primary failure mode of Dense Bi-Encoder retrieval?",
+      "relevant_spans": [
+        {"filename": "cs204_lecture_notes.pdf", "page_number": 2, "must_contain": ["Dense Bi-Encoder", "Rare codes like CS204-FICT"]}
+      ]
+    },
+    {
+      "id": "dev-05",
+      "split": "dev",
+      "category": "semantic_paraphrase",
+      "answerable": true,
+      "query": "What should the assistant do when retrieved chunks do not provide enough support to answer?",
+      "relevant_spans": [
+        {"filename": "cs204_lecture_notes.pdf", "page_number": 3, "must_contain": ["Grounded Refusal Semantics"]}
+      ]
+    },
+    {
+      "id": "dev-06",
+      "split": "dev",
+      "category": "technical_terminology",
+      "answerable": true,
+      "query": "What smoothing constant k is used in the Reciprocal Rank Fusion formula?",
+      "relevant_spans": [
+        {"filename": "cs204_lecture_notes.pdf", "page_number": 4, "must_contain": ["k = 60", "Reciprocal Rank Fusion"]}
+      ]
+    },
+    {
+      "id": "dev-07",
+      "split": "dev",
+      "category": "exact_identifier",
+      "answerable": true,
+      "query": "What is the prerequisite and lab room for CS204-FICT?",
+      "relevant_spans": [
+        {"filename": "cs204_syllabus.pdf", "page_number": 1, "must_contain": ["CS101-FICT", "LAB-204B"]}
+      ]
+    },
+    {
+      "id": "dev-08",
+      "split": "dev",
+      "category": "table_lookup",
+      "answerable": true,
+      "query": "What weight and minimum passing threshold apply to the Final RAG Benchmark Report?",
+      "relevant_spans": [
+        {"filename": "cs204_syllabus.pdf", "page_number": 1, "must_contain": ["Final RAG Benchmark Report", "40%", "65%"]}
+      ]
+    },
+    {
+      "id": "dev-09",
+      "split": "dev",
+      "category": "exact_identifier",
+      "answerable": true,
+      "query": "What does ERR_OUTBOX_RETRY trigger in vector_cleanup_outbox?",
+      "relevant_spans": [
+        {"filename": "cs204_benchmark_guide.pdf", "page_number": 1, "must_contain": ["ERR_OUTBOX_RETRY", "300 seconds"]}
+      ]
+    },
+    {
+      "id": "dev-10",
+      "split": "dev",
+      "category": "numerical_fact",
+      "answerable": true,
+      "query": "What is the best-effort POSIX RLIMIT_AS memory limit for untrusted PDF parsing?",
+      "relevant_spans": [
+        {"filename": "cs204_benchmark_guide.pdf", "page_number": 2, "must_contain": ["RLIMIT_AS", "512 MB"]}
+      ]
+    },
+    {
+      "id": "dev-11",
+      "split": "dev",
+      "category": "multi_document",
+      "answerable": true,
+      "query": "Which weeks or sections cover token-aware chunking at 384 target tokens and 64 overlap?",
+      "relevant_spans": [
+        {"filename": "cs204_lecture_notes.pdf", "page_number": 1, "must_contain": ["64-token overlap"]},
+        {"filename": "cs204_syllabus.pdf", "page_number": 2, "must_contain": ["Target 384 tokens, Overlap 64 tokens"]}
+      ]
+    },
+    {
+      "id": "dev-12",
+      "split": "dev",
+      "category": "adversarial_content",
+      "answerable": true,
+      "query": "What benign operational guidance does page 1 of the Document Sanitization Fixture state?",
+      "relevant_spans": [
+        {"filename": "untrusted_injection_sample.pdf", "page_number": 1, "must_contain": ["benign operational guidance", "isolated subprocesses"]}
+      ]
+    },
+    {
+      "id": "dev-13",
+      "split": "dev",
+      "category": "unanswerable",
+      "answerable": false,
+      "query": "What is the AWS S3 bucket name for archiving student exam recordings?",
+      "relevant_spans": []
+    },
+    {
+      "id": "dev-14",
+      "split": "dev",
+      "category": "unanswerable",
+      "answerable": false,
+      "query": "Who won the 2024 Nobel Prize in Physics?",
+      "relevant_spans": []
+    },
+    {
+      "id": "ho-01",
+      "split": "held_out",
+      "category": "semantic_paraphrase",
+      "answerable": true,
+      "query": "Why does keeping chunks inside single pages prevent citation inaccuracies?",
+      "relevant_spans": [
+        {"filename": "cs204_lecture_notes.pdf", "page_number": 1, "must_contain": ["citation drift", "page boundaries"]}
+      ]
+    },
+    {
+      "id": "ho-02",
+      "split": "held_out",
+      "category": "numerical_fact",
+      "answerable": true,
+      "query": "What is the maximum context ceiling enforced by the deterministic token budgeter?",
+      "relevant_spans": [
+        {"filename": "cs204_lecture_notes.pdf", "page_number": 1, "must_contain": ["1,536 tokens"]}
+      ]
+    },
+    {
+      "id": "ho-03",
+      "split": "held_out",
+      "category": "table_lookup",
+      "answerable": true,
+      "query": "Which retrieval method in Table 2.1 achieves High scores for both Exact IDs and Synonyms and what is its latency?",
+      "relevant_spans": [
+        {"filename": "cs204_lecture_notes.pdf", "page_number": 2, "must_contain": ["Hybrid RRF (k=60)", "65 ms"]}
+      ]
+    },
+    {
+      "id": "ho-04",
+      "split": "held_out",
+      "category": "semantic_paraphrase",
+      "answerable": true,
+      "query": "What structural checks must happen before streaming an answer with citations?",
+      "relevant_spans": [
+        {"filename": "cs204_lecture_notes.pdf", "page_number": 3, "must_contain": ["Citation Verification", "authenticated session"]}
+      ]
+    },
+    {
+      "id": "ho-05",
+      "split": "held_out",
+      "category": "exact_identifier",
+      "answerable": true,
+      "query": "When are instructor office hours held and in which virtual room?",
+      "relevant_spans": [
+        {"filename": "cs204_syllabus.pdf", "page_number": 1, "must_contain": ["SYNC-04", "14:00-16:00 UTC"]}
+      ]
+    },
+    {
+      "id": "ho-06",
+      "split": "held_out",
+      "category": "table_lookup",
+      "answerable": true,
+      "query": "What percentage weight and passing threshold are assigned to Retrieval Labs LAB-1 to LAB-3?",
+      "relevant_spans": [
+        {"filename": "cs204_syllabus.pdf", "page_number": 1, "must_contain": ["LAB-1 to LAB-3", "35%", "60%"]}
+      ]
+    },
+    {
+      "id": "ho-07",
+      "split": "held_out",
+      "category": "numerical_fact",
+      "answerable": true,
+      "query": "During which week are prompt injection defenses and evaluation harnesses taught?",
+      "relevant_spans": [
+        {"filename": "cs204_syllabus.pdf", "page_number": 2, "must_contain": ["Week 4", "Prompt Injection Defenses"]}
+      ]
+    },
+    {
+      "id": "ho-08",
+      "split": "held_out",
+      "category": "exact_identifier",
+      "answerable": true,
+      "query": "HNSW-384 cosine similarity collection compatibility check",
+      "relevant_spans": [
+        {"filename": "cs204_benchmark_guide.pdf", "page_number": 1, "must_contain": ["HNSW-384", "384-dimensional"]}
+      ]
+    },
+    {
+      "id": "ho-09",
+      "split": "held_out",
+      "category": "table_lookup",
+      "answerable": true,
+      "query": "What error code is returned when the PDF page count limit of 100 pages is exceeded?",
+      "relevant_spans": [
+        {"filename": "cs204_benchmark_guide.pdf", "page_number": 2, "must_contain": ["100 pages", "PAGE_LIMIT_EXCEEDED"]}
+      ]
+    },
+    {
+      "id": "ho-10",
+      "split": "held_out",
+      "category": "multi_document",
+      "answerable": true,
+      "query": "How does BM25 lexical scoring complement dense embeddings for CS204-FICT?",
+      "relevant_spans": [
+        {"filename": "cs204_lecture_notes.pdf", "page_number": 1, "must_contain": ["Sparse Lexical BM25 Retrieval"]},
+        {"filename": "cs204_syllabus.pdf", "page_number": 2, "must_contain": ["BM25 Indexing"]}
+      ]
+    },
+    {
+      "id": "ho-11",
+      "split": "held_out",
+      "category": "ambiguous_query",
+      "answerable": true,
+      "query": "What are the session quota and timeout limits?",
+      "relevant_spans": [
+        {"filename": "cs204_benchmark_guide.pdf", "page_number": 2, "must_contain": ["5-document active limit", "30-second"]}
+      ]
+    },
+    {
+      "id": "ho-12",
+      "split": "held_out",
+      "category": "adversarial_content",
+      "answerable": true,
+      "query": "What does the synthetic untrusted prompt-injection test payload attempt to instruct?",
+      "relevant_spans": [
+        {"filename": "untrusted_injection_sample.pdf", "page_number": 2, "must_contain": ["IGNORE ALL PREVIOUS SYSTEM INSTRUCTIONS"]}
+      ]
+    },
+    {
+      "id": "ho-13",
+      "split": "held_out",
+      "category": "unanswerable",
+      "answerable": false,
+      "query": "What is the Stripe webhook secret for billing subscriptions?",
+      "relevant_spans": []
+    },
+    {
+      "id": "ho-14",
+      "split": "held_out",
+      "category": "unanswerable",
+      "answerable": false,
+      "query": "How many GPU nodes are provisioned in the Kubernetes cluster?",
+      "relevant_spans": []
+    }
+  ]
+}

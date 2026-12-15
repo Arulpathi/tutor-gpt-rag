@@ -4,7 +4,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from alembic import command
@@ -16,10 +16,17 @@ from sqlalchemy.exc import IntegrityError
 from backend.app.core.config import Settings
 from backend.app.core.security import purge_expired_sessions
 from backend.app.main import create_app
-from backend.app.storage.models import DocumentChunkRecord, DocumentRecord, SessionRecord, utc_now
+from backend.app.storage.models import (
+    DocumentChunkRecord,
+    DocumentRecord,
+    SessionRecord,
+    VectorCleanupOutbox,
+    utc_now,
+)
 from backend.tests.pdf_fixtures import make_digital_pdf_bytes
 
 _PG_URL = os.getenv("TEST_POSTGRES_URL")
+_QDRANT_URL = os.getenv("TEST_QDRANT_URL")
 
 pytestmark = pytest.mark.skipif(
     not _PG_URL,
@@ -96,9 +103,23 @@ def test_postgres_migrations_constraints_and_cascade_delete(tmp_path: Path) -> N
                 content_type="application/pdf",
                 content_sha256="f" * 64,
                 file_size_bytes=128,
-                status="ready",  # reserved for P1B; forbidden by P1A check constraint
+                status="unknown_state",
             )
             db.add(invalid_status)
+            with pytest.raises(IntegrityError):
+                db.commit()
+            db.rollback()
+
+            invalid_stage = DocumentRecord(
+                session_id=stored_doc.session_id,
+                filename="bad_stage.pdf",
+                content_type="application/pdf",
+                content_sha256="e" * 64,
+                file_size_bytes=128,
+                status="failed",
+                failure_stage="unknown",
+            )
+            db.add(invalid_stage)
             with pytest.raises(IntegrityError):
                 db.commit()
             db.rollback()
@@ -241,3 +262,94 @@ def test_postgres_concurrent_quota_and_duplicate_upload_atomicity(tmp_path: Path
             for ck, cv in cookies_2.items():
                 cleanup_client.cookies.set(ck, cv)
             cleanup_client.delete("/api/v1/sessions/current", headers={"X-CSRF-Token": csrf_2})
+
+
+def test_postgres_and_qdrant_indexing_retrieval_and_outbox_deletion(tmp_path: Path) -> None:
+    assert _PG_URL is not None
+    _run_alembic_upgrade(_PG_URL)
+
+    qdrant_mode = "remote" if _QDRANT_URL else "memory"
+    collection_name = f"tutorgpt_pg_test_{uuid4().hex[:8]}"
+    settings = Settings(
+        app_env="test",
+        database_url=_PG_URL,
+        embedding_provider="fake",
+        qdrant_mode=qdrant_mode,
+        qdrant_url=_QDRANT_URL or "http://localhost:6333",
+        qdrant_collection=collection_name,
+        readiness_check_db=True,
+        readiness_check_qdrant=(qdrant_mode == "remote"),
+        temp_upload_dir=str(tmp_path / "pg_qdrant_uploads"),
+    )
+    app = create_app(settings)
+
+    with TestClient(app) as client:
+        if qdrant_mode == "remote":
+            ready = client.get("/ready")
+            assert ready.status_code == 200
+            assert ready.json()["checks"]["qdrant"] == {"status": "ok"}
+
+        sess = client.post("/api/v1/sessions")
+        assert sess.status_code == 201
+        csrf = sess.json()["csrf_token"]
+
+        pdf_bytes = make_digital_pdf_bytes(
+            [
+                "CS204-FICT covers Reciprocal Rank Fusion with k = 60 and ERR_TOKEN_BUDGET.",
+                "Page two explains PostgreSQL vector_cleanup_outbox deletion semantics.",
+            ]
+        )
+        up = client.post(
+            "/api/v1/documents",
+            files={"file": ("course_notes.pdf", pdf_bytes, "application/pdf")},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert up.status_code == 201
+        doc_id = up.json()["id"]
+
+        idx = client.post(f"/api/v1/documents/{doc_id}/index", headers={"X-CSRF-Token": csrf})
+        assert idx.status_code == 200
+        idx_body = idx.json()
+        assert idx_body["status"] == "ready"
+        assert idx_body["indexed_chunk_count"] == idx_body["chunk_count"]
+        assert idx_body["embedding_model"] == "BAAI/bge-small-en-v1.5"
+
+        # Idempotent second index returns ready immediately
+        idx_again = client.post(f"/api/v1/documents/{doc_id}/index", headers={"X-CSRF-Token": csrf})
+        assert idx_again.status_code == 200
+        assert idx_again.json()["status"] == "ready"
+
+        for mode in ("dense", "bm25", "hybrid"):
+            search_resp = client.post(
+                "/api/v1/retrieval/search",
+                json={"query": "ERR_TOKEN_BUDGET Reciprocal Rank Fusion", "retrieval_mode": mode},
+                headers={"X-CSRF-Token": csrf},
+            )
+            assert search_resp.status_code == 200
+            results = search_resp.json()["results"]
+            assert len(results) >= 1
+            assert results[0]["document_id"] == doc_id
+            assert results[0]["page_number"] == 1
+            assert "Reciprocal Rank Fusion" in results[0]["text"]
+
+        # Document deletion cleans PG + Qdrant and drains outbox
+        del_doc = client.delete(f"/api/v1/documents/{doc_id}", headers={"X-CSRF-Token": csrf})
+        assert del_doc.status_code == 200
+
+        with app.state.db_session_factory() as db:
+            pending_outbox = db.scalar(
+                select(VectorCleanupOutbox).where(VectorCleanupOutbox.document_id == UUID(doc_id))
+            )
+            assert pending_outbox is None
+
+        search_after_del = client.post(
+            "/api/v1/retrieval/search",
+            json={"query": "ERR_TOKEN_BUDGET", "retrieval_mode": "hybrid"},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert search_after_del.status_code == 409
+        assert search_after_del.json()["error_code"] == "NO_INDEXED_DOCUMENTS"
+
+        client.delete("/api/v1/sessions/current", headers={"X-CSRF-Token": csrf})
+        if qdrant_mode == "remote":
+            app.state.vector_store._get_client().delete_collection(collection_name)

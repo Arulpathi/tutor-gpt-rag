@@ -12,6 +12,8 @@ def test_settings() -> Settings:
     """Return isolated deterministic test settings."""
     return Settings(
         app_env="test",
+        embedding_provider="fake",
+        qdrant_mode="memory",
         readiness_check_db=False,
         readiness_check_qdrant=False,
     )

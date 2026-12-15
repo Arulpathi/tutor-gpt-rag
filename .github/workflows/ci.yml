@@ -8,7 +8,7 @@ on:
 
 jobs:
   backend-lint-and-test:
-    name: Lint & Test (Python 3.12 + PostgreSQL 16)
+    name: Lint & Test (Python 3.12 + PostgreSQL 16 + Qdrant)
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -21,6 +21,15 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      qdrant:
+        image: qdrant/qdrant:v1.13.4
+        ports:
+          - 6333:6333
+        options: >-
+          --health-cmd "bash -c 'exec 3<>/dev/tcp/127.0.0.1/6333 && printf \"GET /readyz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n\" >&3 && grep -q \"200 OK\" <&3'"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
@@ -44,9 +53,10 @@ jobs:
           ruff check .
           ruff format --check .
 
-      - name: Run pytest suite (including PostgreSQL integration)
+      - name: Run pytest suite (including PostgreSQL and Qdrant integration)
         env:
           TEST_POSTGRES_URL: postgresql://tutorgpt:tutorgpt_ci_password@127.0.0.1:5432/tutorgpt_test
+          TEST_QDRANT_URL: http://127.0.0.1:6333
         run: pytest -v
 
   dependency-audit:

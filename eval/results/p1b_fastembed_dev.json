@@ -1,0 +1,492 @@
+{
+  "dataset": "tutorgpt-synthetic-retrieval-benchmark-v1",
+  "split": "dev",
+  "corpus_documents": 4,
+  "indexed_chunks": 11,
+  "provider": "fastembed",
+  "embedding_model": "BAAI/bge-small-en-v1.5",
+  "embedding_revision": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
+  "retrieval_config": {
+    "candidate_k": 20,
+    "rrf_k": 60,
+    "top_k": 5,
+    "query_prefix": "Represent this sentence for searching relevant passages: "
+  },
+  "runtime_context": {
+    "platform": "Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.41",
+    "python_version": "3.12.16",
+    "cpu_count": 8,
+    "qdrant_mode": "memory"
+  },
+  "cold_start_model_init_ms": 273.57,
+  "indexing_total_ms": 1704.56,
+  "indexing_throughput_chunks_per_sec": 6.45,
+  "isolation_violations": 0,
+  "modes": {
+    "dense": {
+      "mode": "dense",
+      "evaluated_total": 14,
+      "answerable_count": 12,
+      "unanswerable_count": 2,
+      "recall_at_1": 0.625,
+      "recall_at_3": 0.9167,
+      "recall_at_5": 1.0,
+      "precision_at_1": 0.6667,
+      "precision_at_3": 0.3333,
+      "precision_at_5": 0.2167,
+      "mrr_at_5": 0.7847,
+      "hit_rate_at_5": 1.0,
+      "latency_p50_ms": 21.85,
+      "latency_p95_ms": 26.54,
+      "unanswerable_top1_mean_score": 0.5121,
+      "per_query": [
+        {
+          "id": "dev-01",
+          "split": "dev",
+          "category": "numerical_fact",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 1.0,
+          "latency_ms": 21.42
+        },
+        {
+          "id": "dev-02",
+          "split": "dev",
+          "category": "technical_terminology",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 0.5,
+          "latency_ms": 17.08
+        },
+        {
+          "id": "dev-03",
+          "split": "dev",
+          "category": "exact_identifier",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 0.3333,
+          "latency_ms": 18.97
+        },
+        {
+          "id": "dev-04",
+          "split": "dev",
+          "category": "table_lookup",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 1.0,
+          "latency_ms": 26.36
+        },
+        {
+          "id": "dev-05",
+          "split": "dev",
+          "category": "semantic_paraphrase",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 0.25,
+          "latency_ms": 18.81
+        },
+        {
+          "id": "dev-06",
+          "split": "dev",
+          "category": "technical_terminology",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 1.0,
+          "latency_ms": 22.28
+        },
+        {
+          "id": "dev-07",
+          "split": "dev",
+          "category": "exact_identifier",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 1.0,
+          "latency_ms": 24.16
+        },
+        {
+          "id": "dev-08",
+          "split": "dev",
+          "category": "table_lookup",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 0.3333,
+          "latency_ms": 19.78
+        },
+        {
+          "id": "dev-09",
+          "split": "dev",
+          "category": "exact_identifier",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 1.0,
+          "latency_ms": 23.38
+        },
+        {
+          "id": "dev-10",
+          "split": "dev",
+          "category": "numerical_fact",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 1.0,
+          "latency_ms": 23.31
+        },
+        {
+          "id": "dev-11",
+          "split": "dev",
+          "category": "multi_document",
+          "answerable": true,
+          "relevant_count": 2,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 1.0,
+          "latency_ms": 26.88
+        },
+        {
+          "id": "dev-12",
+          "split": "dev",
+          "category": "adversarial_content",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 1.0,
+          "latency_ms": 24.96
+        },
+        {
+          "id": "dev-13",
+          "split": "dev",
+          "category": "unanswerable",
+          "answerable": false,
+          "top1_score": 0.5593,
+          "latency_ms": 19.29
+        },
+        {
+          "id": "dev-14",
+          "split": "dev",
+          "category": "unanswerable",
+          "answerable": false,
+          "top1_score": 0.4648,
+          "latency_ms": 16.43
+        }
+      ]
+    },
+    "bm25": {
+      "mode": "bm25",
+      "evaluated_total": 14,
+      "answerable_count": 12,
+      "unanswerable_count": 2,
+      "recall_at_1": 0.9583,
+      "recall_at_3": 1.0,
+      "recall_at_5": 1.0,
+      "precision_at_1": 1.0,
+      "precision_at_3": 0.3611,
+      "precision_at_5": 0.2167,
+      "mrr_at_5": 1.0,
+      "hit_rate_at_5": 1.0,
+      "latency_p50_ms": 4.06,
+      "latency_p95_ms": 8.28,
+      "unanswerable_top1_mean_score": 2.9115,
+      "per_query": [
+        {
+          "id": "dev-01",
+          "split": "dev",
+          "category": "numerical_fact",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 1.0,
+          "latency_ms": 12.62
+        },
+        {
+          "id": "dev-02",
+          "split": "dev",
+          "category": "technical_terminology",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 1.0,
+          "latency_ms": 5.33
+        },
+        {
+          "id": "dev-03",
+          "split": "dev",
+          "category": "exact_identifier",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 1.0,
+          "latency_ms": 5.86
+        },
+        {
+          "id": "dev-04",
+          "split": "dev",
+          "category": "table_lookup",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 1.0,
+          "latency_ms": 4.64
+        },
+        {
+          "id": "dev-05",
+          "split": "dev",
+          "category": "semantic_paraphrase",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 1.0,
+          "latency_ms": 4.84
+        },
+        {
+          "id": "dev-06",
+          "split": "dev",
+          "category": "technical_terminology",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 1.0,
+          "latency_ms": 5.94
+        },
+        {
+          "id": "dev-07",
+          "split": "dev",
+          "category": "exact_identifier",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 1.0,
+          "latency_ms": 3.29
+        },
+        {
+          "id": "dev-08",
+          "split": "dev",
+          "category": "table_lookup",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 1.0,
+          "latency_ms": 3.13
+        },
+        {
+          "id": "dev-09",
+          "split": "dev",
+          "category": "exact_identifier",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 1.0,
+          "latency_ms": 3.18
+        },
+        {
+          "id": "dev-10",
+          "split": "dev",
+          "category": "numerical_fact",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 1.0,
+          "latency_ms": 4.75
+        },
+        {
+          "id": "dev-11",
+          "split": "dev",
+          "category": "multi_document",
+          "answerable": true,
+          "relevant_count": 2,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 1.0,
+          "latency_ms": 3.29
+        },
+        {
+          "id": "dev-12",
+          "split": "dev",
+          "category": "adversarial_content",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 1.0,
+          "latency_ms": 3.16
+        },
+        {
+          "id": "dev-13",
+          "split": "dev",
+          "category": "unanswerable",
+          "answerable": false,
+          "top1_score": 3.4075,
+          "latency_ms": 2.98
+        },
+        {
+          "id": "dev-14",
+          "split": "dev",
+          "category": "unanswerable",
+          "answerable": false,
+          "top1_score": 2.4156,
+          "latency_ms": 3.49
+        }
+      ]
+    },
+    "hybrid": {
+      "mode": "hybrid",
+      "evaluated_total": 14,
+      "answerable_count": 12,
+      "unanswerable_count": 2,
+      "recall_at_1": 0.7917,
+      "recall_at_3": 1.0,
+      "recall_at_5": 1.0,
+      "precision_at_1": 0.8333,
+      "precision_at_3": 0.3611,
+      "precision_at_5": 0.2167,
+      "mrr_at_5": 0.9167,
+      "hit_rate_at_5": 1.0,
+      "latency_p50_ms": 21.08,
+      "latency_p95_ms": 25.0,
+      "unanswerable_top1_mean_score": 0.0324,
+      "per_query": [
+        {
+          "id": "dev-01",
+          "split": "dev",
+          "category": "numerical_fact",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 1.0,
+          "latency_ms": 20.82
+        },
+        {
+          "id": "dev-02",
+          "split": "dev",
+          "category": "technical_terminology",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 1.0,
+          "latency_ms": 20.22
+        },
+        {
+          "id": "dev-03",
+          "split": "dev",
+          "category": "exact_identifier",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 0.5,
+          "latency_ms": 18.5
+        },
+        {
+          "id": "dev-04",
+          "split": "dev",
+          "category": "table_lookup",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 1.0,
+          "latency_ms": 20.54
+        },
+        {
+          "id": "dev-05",
+          "split": "dev",
+          "category": "semantic_paraphrase",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 0.5,
+          "latency_ms": 22.54
+        },
+        {
+          "id": "dev-06",
+          "split": "dev",
+          "category": "technical_terminology",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 1.0,
+          "latency_ms": 19.13
+        },
+        {
+          "id": "dev-07",
+          "split": "dev",
+          "category": "exact_identifier",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 1.0,
+          "latency_ms": 26.16
+        },
+        {
+          "id": "dev-08",
+          "split": "dev",
+          "category": "table_lookup",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 1.0,
+          "latency_ms": 22.35
+        },
+        {
+          "id": "dev-09",
+          "split": "dev",
+          "category": "exact_identifier",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 1.0,
+          "latency_ms": 21.34
+        },
+        {
+          "id": "dev-10",
+          "split": "dev",
+          "category": "numerical_fact",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 1.0,
+          "latency_ms": 22.99
+        },
+        {
+          "id": "dev-11",
+          "split": "dev",
+          "category": "multi_document",
+          "answerable": true,
+          "relevant_count": 2,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 1.0,
+          "latency_ms": 22.39
+        },
+        {
+          "id": "dev-12",
+          "split": "dev",
+          "category": "adversarial_content",
+          "answerable": true,
+          "relevant_count": 1,
+          "recall_at_5": 1.0,
+          "mrr_at_5": 1.0,
+          "latency_ms": 20.26
+        },
+        {
+          "id": "dev-13",
+          "split": "dev",
+          "category": "unanswerable",
+          "answerable": false,
+          "top1_score": 0.0328,
+          "latency_ms": 24.38
+        },
+        {
+          "id": "dev-14",
+          "split": "dev",
+          "category": "unanswerable",
+          "answerable": false,
+          "top1_score": 0.032,
+          "latency_ms": 20.69
+        }
+      ]
+    }
+  }
+}

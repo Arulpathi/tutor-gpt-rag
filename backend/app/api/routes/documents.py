@@ -1,8 +1,9 @@
-"""Secure digital PDF upload, inspection, chunk listing, and deletion routes."""
+"""Secure digital PDF upload, indexing, chunk inspection, and deletion routes."""
 
 import asyncio
 import logging
 import tempfile
+import threading
 from functools import partial
 from pathlib import Path
 from uuid import UUID
@@ -17,6 +18,7 @@ from backend.app.core.config import Settings
 from backend.app.core.errors import (
     AppError,
     ConflictError,
+    GatewayTimeoutError,
     NotFoundError,
     PayloadTooLargeError,
     RateLimitError,
@@ -29,6 +31,8 @@ from backend.app.core.security import ensure_utc, get_client_identifier, get_cur
 from backend.app.ingestion.chunker import DocumentChunkData, chunk_pages
 from backend.app.ingestion.pdf_parser import ParsedPdfResult
 from backend.app.ingestion.validation import sanitize_display_filename, stream_upload_to_temp
+from backend.app.providers.embeddings import EmbeddingProvider
+from backend.app.rag.bm25 import SessionBM25Cache
 from backend.app.schemas.documents import (
     DocumentChunkListResponse,
     DocumentChunkResponse,
@@ -38,6 +42,8 @@ from backend.app.schemas.documents import (
 )
 from backend.app.storage.database import get_db
 from backend.app.storage.models import DocumentChunkRecord, DocumentRecord, SessionRecord, utc_now
+from backend.app.storage.outbox import enqueue_vector_cleanup, process_vector_cleanup_outbox
+from backend.app.storage.vector_store import QdrantVectorStore, VectorChunkPoint
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/documents", tags=["documents"])
@@ -53,7 +59,12 @@ def _to_document_response(doc: DocumentRecord) -> DocumentResponse:
         page_count=doc.page_count,
         extracted_char_count=doc.extracted_char_count,
         chunk_count=doc.chunk_count,
+        indexed_chunk_count=doc.indexed_chunk_count,
+        embedding_model=doc.embedding_model,
+        embedding_version=doc.embedding_version,
+        indexed_at=doc.indexed_at,
         status=doc.status,  # type: ignore[arg-type]
+        failure_stage=doc.failure_stage,  # type: ignore[arg-type]
         error_code=doc.error_code,
         error_message=doc.error_message,
         created_at=doc.created_at,
@@ -83,20 +94,29 @@ def _prune_excess_failed_documents(
     *,
     session_id: UUID,
     max_failed_records: int,
+    collection_name: str,
 ) -> None:
-    failed_ids = list(
-        db.scalars(
-            select(DocumentRecord.id)
-            .where(
-                DocumentRecord.session_id == session_id,
-                DocumentRecord.status == "failed",
-            )
-            .order_by(DocumentRecord.updated_at.asc(), DocumentRecord.created_at.asc())
+    failed_rows = db.execute(
+        select(DocumentRecord.id, DocumentRecord.failure_stage)
+        .where(
+            DocumentRecord.session_id == session_id,
+            DocumentRecord.status == "failed",
         )
-    )
-    excess = len(failed_ids) - (max_failed_records - 1)
+        .order_by(DocumentRecord.updated_at.asc(), DocumentRecord.created_at.asc())
+    ).all()
+    excess = len(failed_rows) - (max_failed_records - 1)
     if excess > 0:
-        db.execute(delete(DocumentRecord).where(DocumentRecord.id.in_(failed_ids[:excess])))
+        to_prune = failed_rows[:excess]
+        for doc_id, failure_stage in to_prune:
+            if failure_stage == "indexing":
+                enqueue_vector_cleanup(
+                    db,
+                    session_id=session_id,
+                    document_id=doc_id,
+                    collection_name=collection_name,
+                    reason="failed_indexing",
+                )
+        db.execute(delete(DocumentRecord).where(DocumentRecord.id.in_([r[0] for r in to_prune])))
 
 
 def _reserve_document_slot(
@@ -129,6 +149,14 @@ def _reserve_document_slot(
                     "A document with identical content already exists in this session.",
                     error_code="DUPLICATE_DOCUMENT",
                 )
+            if existing.failure_stage == "indexing":
+                enqueue_vector_cleanup(
+                    db,
+                    session_id=session_id,
+                    document_id=existing.id,
+                    collection_name=settings.qdrant_collection,
+                    reason="failed_indexing",
+                )
             db.delete(existing)
             db.flush()
 
@@ -136,6 +164,7 @@ def _reserve_document_slot(
             db,
             session_id=session_id,
             max_failed_records=settings.max_failed_documents_per_session,
+            collection_name=settings.qdrant_collection,
         )
 
         quota_row = db.execute(
@@ -234,6 +263,7 @@ def _finalize_document_parsed(
         doc.extracted_char_count = parsed.extracted_char_count
         doc.chunk_count = len(chunk_records)
         doc.status = "parsed"
+        doc.failure_stage = None
         doc.error_code = None
         doc.error_message = None
         doc.updated_at = utc_now()
@@ -247,24 +277,313 @@ def _mark_document_failed(
     *,
     document_id: UUID,
     session_id: UUID,
+    failure_stage: str,
     error_code: str,
     error_message: str,
+    collection_name: str | None = None,
+    expected_generation: int | None = None,
 ) -> None:
-    """Persist sanitized failure metadata if document still exists."""
+    """Persist failure metadata if generation still matches and enqueue generation cleanup."""
     with session_factory() as db:
+        doc = db.scalar(
+            select(DocumentRecord)
+            .where(
+                DocumentRecord.id == document_id,
+                DocumentRecord.session_id == session_id,
+            )
+            .with_for_update()
+        )
+        if doc is None:
+            return
+        if expected_generation is not None and (
+            doc.status != "indexing" or doc.indexing_generation != expected_generation
+        ):
+            # A newer attempt or deletion has already superseded this worker; only fence cleanup.
+            if failure_stage == "indexing" and collection_name:
+                enqueue_vector_cleanup(
+                    db,
+                    session_id=session_id,
+                    document_id=document_id,
+                    indexing_generation=expected_generation,
+                    collection_name=collection_name,
+                    reason="failed_indexing",
+                )
+                db.commit()
+            return
+        doc.status = "failed"
+        doc.failure_stage = failure_stage
+        doc.error_code = error_code[:64]
+        doc.error_message = error_message[:500]
+        doc.indexed_chunk_count = 0
+        doc.indexed_at = None
+        doc.updated_at = utc_now()
+        if failure_stage == "indexing" and collection_name:
+            enqueue_vector_cleanup(
+                db,
+                session_id=session_id,
+                document_id=document_id,
+                indexing_generation=expected_generation,
+                collection_name=collection_name,
+                reason="failed_indexing",
+            )
+        db.commit()
+
+
+def _reserve_indexing_slot(
+    session_factory: sessionmaker[Session],
+    *,
+    document_id: UUID,
+    session_id: UUID,
+    embedding_model: str,
+    embedding_version: str,
+) -> tuple[bool, DocumentResponse | None, list[DocumentChunkRecord], int]:
+    """Lock session/doc rows, increment generation, and transition -> indexing."""
+    with session_factory() as db:
+        session_row = db.scalar(
+            select(SessionRecord).where(SessionRecord.id == session_id).with_for_update()
+        )
+        now = utc_now()
+        if session_row is None or ensure_utc(session_row.expires_at) <= now:
+            raise UnauthorizedError("Session is invalid or expired.")
+
+        doc = db.scalar(
+            select(DocumentRecord)
+            .where(
+                DocumentRecord.id == document_id,
+                DocumentRecord.session_id == session_id,
+            )
+            .with_for_update()
+        )
+        if doc is None:
+            raise NotFoundError("Document not found.", error_code="DOCUMENT_NOT_FOUND")
+
+        if doc.status == "indexing":
+            raise ConflictError(
+                "Document indexing is already in progress.",
+                error_code="INDEXING_IN_PROGRESS",
+            )
+
+        if (
+            doc.status == "ready"
+            and doc.embedding_model == embedding_model
+            and doc.embedding_version == embedding_version
+            and doc.indexed_chunk_count == doc.chunk_count
+        ):
+            return True, _to_document_response(doc), [], doc.indexing_generation
+
+        allowed_to_index = doc.status in ("parsed", "ready") or (
+            doc.status == "failed" and doc.failure_stage == "indexing"
+        )
+        if not allowed_to_index:
+            raise ConflictError(
+                "Document must finish digital PDF parsing before indexing.",
+                error_code="DOCUMENT_NOT_PARSED",
+            )
+
+        chunks = list(
+            db.scalars(
+                select(DocumentChunkRecord)
+                .where(DocumentChunkRecord.document_id == doc.id)
+                .order_by(DocumentChunkRecord.chunk_index.asc())
+            )
+        )
+        if not chunks:
+            raise UnprocessableEntityError(
+                "Document contains zero chunks to index.",
+                error_code="EMPTY_DOCUMENT",
+            )
+
+        doc.indexing_generation += 1
+        generation = doc.indexing_generation
+        doc.status = "indexing"
+        doc.failure_stage = None
+        doc.error_code = None
+        doc.error_message = None
+        doc.indexed_chunk_count = 0
+        doc.updated_at = utc_now()
+        db.commit()
+        return False, None, chunks, generation
+
+
+def _is_generation_active(
+    session_factory: sessionmaker[Session],
+    *,
+    session_id: UUID,
+    document_id: UUID,
+    expected_generation: int,
+    cancel_event: threading.Event,
+) -> bool:
+    if cancel_event.is_set():
+        return False
+    with session_factory() as db:
+        session_row = db.scalar(select(SessionRecord).where(SessionRecord.id == session_id))
+        if session_row is None or ensure_utc(session_row.expires_at) <= utc_now():
+            return False
         doc = db.scalar(
             select(DocumentRecord).where(
                 DocumentRecord.id == document_id,
                 DocumentRecord.session_id == session_id,
             )
         )
-        if doc is None:
-            return
-        doc.status = "failed"
-        doc.error_code = error_code[:64]
-        doc.error_message = error_message[:500]
-        doc.updated_at = utc_now()
+        return (
+            doc is not None
+            and doc.status == "indexing"
+            and doc.indexing_generation == expected_generation
+        )
+
+
+def _embed_and_upsert_sync(
+    chunks: list[DocumentChunkRecord],
+    *,
+    session_id: UUID,
+    document_id: UUID,
+    indexing_generation: int,
+    session_factory: sessionmaker[Session],
+    cancel_event: threading.Event,
+    embedding_provider: EmbeddingProvider,
+    vector_store: QdrantVectorStore,
+    batch_size: int,
+) -> int:
+    def _cancelled() -> bool:
+        return not _is_generation_active(
+            session_factory,
+            session_id=session_id,
+            document_id=document_id,
+            expected_generation=indexing_generation,
+            cancel_event=cancel_event,
+        )
+
+    if _cancelled():
+        return 0
+    texts = [chunk.text for chunk in chunks]
+    vectors = embedding_provider.embed_passages(texts)
+    if _cancelled():
+        return 0
+    points = [
+        VectorChunkPoint(
+            chunk_id=chunk.id,
+            document_id=document_id,
+            session_id=session_id,
+            page_number=chunk.page_number,
+            chunk_index=chunk.chunk_index,
+            vector=vec,
+            indexing_generation=indexing_generation,
+        )
+        for chunk, vec in zip(chunks, vectors, strict=True)
+    ]
+    return vector_store.upsert_document_chunks(
+        points,
+        embedding_model=embedding_provider.model_name,
+        embedding_version=embedding_provider.model_version,
+        batch_size=batch_size,
+        cancel_check=_cancelled,
+    )
+
+
+def _finalize_document_ready(
+    session_factory: sessionmaker[Session],
+    *,
+    document_id: UUID,
+    session_id: UUID,
+    expected_generation: int,
+    indexed_count: int,
+    expected_count: int,
+    embedding_model: str,
+    embedding_version: str,
+    collection_name: str,
+    bm25_cache: SessionBM25Cache,
+) -> DocumentResponse:
+    """Mark ready only if session, document, and generation remain active after upsert."""
+    with session_factory() as db:
+        session_row = db.scalar(
+            select(SessionRecord).where(SessionRecord.id == session_id).with_for_update()
+        )
+        now = utc_now()
+        if session_row is None or ensure_utc(session_row.expires_at) <= now:
+            enqueue_vector_cleanup(
+                db,
+                session_id=session_id,
+                document_id=document_id,
+                indexing_generation=expected_generation,
+                collection_name=collection_name,
+                reason="session_expired",
+            )
+            db.commit()
+            bm25_cache.invalidate_session(session_id)
+            raise UnauthorizedError("Session expired before indexing completed.")
+
+        doc = db.scalar(
+            select(DocumentRecord)
+            .where(
+                DocumentRecord.id == document_id,
+                DocumentRecord.session_id == session_id,
+            )
+            .with_for_update()
+        )
+        if (
+            doc is None
+            or doc.status != "indexing"
+            or doc.indexing_generation != expected_generation
+        ):
+            enqueue_vector_cleanup(
+                db,
+                session_id=session_id,
+                document_id=document_id,
+                indexing_generation=expected_generation,
+                collection_name=collection_name,
+                reason="stale_indexing_generation",
+            )
+            db.commit()
+            bm25_cache.invalidate_session(session_id)
+            raise NotFoundError(
+                "Document was deleted or modified before indexing completed.",
+                error_code="DOCUMENT_NOT_FOUND",
+            )
+
+        if indexed_count != expected_count:
+            enqueue_vector_cleanup(
+                db,
+                session_id=session_id,
+                document_id=document_id,
+                indexing_generation=expected_generation,
+                collection_name=collection_name,
+                reason="failed_indexing",
+            )
+            doc.status = "failed"
+            doc.failure_stage = "indexing"
+            doc.error_code = "PARTIAL_VECTOR_UPSERT"
+            doc.error_message = "Not all document chunks were indexed."
+            doc.updated_at = utc_now()
+            db.commit()
+            raise AppError(
+                "Document indexing failed due to partial vector upsert.",
+                error_code="INDEXING_FAILED",
+            )
+
+        previous_generation = expected_generation - 1
+        if previous_generation >= 1:
+            enqueue_vector_cleanup(
+                db,
+                session_id=session_id,
+                document_id=document_id,
+                indexing_generation=previous_generation,
+                collection_name=collection_name,
+                reason="superseded_generation",
+            )
+
+        doc.status = "ready"
+        doc.failure_stage = None
+        doc.error_code = None
+        doc.error_message = None
+        doc.embedding_model = embedding_model
+        doc.embedding_version = embedding_version
+        doc.indexed_chunk_count = indexed_count
+        doc.indexed_at = now
+        doc.updated_at = now
         db.commit()
+        db.refresh(doc)
+        bm25_cache.invalidate_session(session_id)
+        return _to_document_response(doc)
 
 
 @router.post("", response_model=DocumentResponse, status_code=status.HTTP_201_CREATED)
@@ -275,7 +594,7 @@ async def upload_document(
     db: Session = Depends(get_db),
 ) -> DocumentResponse:
     """Validate, parse, chunk, and persist an uploaded digital PDF for the active session."""
-    del db  # Dedicated short-lived worker sessions avoid blocking the event loop.
+    del db
     settings: Settings = request.app.state.settings
     session_factory: sessionmaker[Session] = request.app.state.db_session_factory
     limiter: SlidingWindowRateLimiter = request.app.state.rate_limiter
@@ -362,6 +681,7 @@ async def upload_document(
                     session_factory,
                     document_id=doc_id,
                     session_id=session.id,
+                    failure_stage="parsing",
                     error_code=exc.error_code,
                     error_message=exc.message,
                 )
@@ -377,6 +697,7 @@ async def upload_document(
                             session_factory,
                             document_id=doc_id,
                             session_id=session.id,
+                            failure_stage="parsing",
                             error_code="INGESTION_CANCELLED",
                             error_message="Document ingestion was cancelled.",
                         )
@@ -394,6 +715,7 @@ async def upload_document(
                     session_factory,
                     document_id=doc_id,
                     session_id=session.id,
+                    failure_stage="parsing",
                     error_code="INGESTION_FAILED",
                     error_message="Document processing failed.",
                 )
@@ -411,6 +733,170 @@ async def upload_document(
             logger.warning("Failed to remove temporary upload file")
         finally:
             semaphore.release()
+
+
+@router.post(
+    "/{document_id}/index",
+    response_model=DocumentResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def index_document(
+    document_id: UUID,
+    request: Request,
+    session: SessionRecord = Depends(get_current_session),
+    db: Session = Depends(get_db),
+) -> DocumentResponse:
+    """Embed and index an owned parsed document into Qdrant idempotently."""
+    del db
+    settings: Settings = request.app.state.settings
+    session_factory: sessionmaker[Session] = request.app.state.db_session_factory
+    embedding_provider: EmbeddingProvider = request.app.state.embedding_provider
+    vector_store: QdrantVectorStore = request.app.state.vector_store
+    bm25_cache: SessionBM25Cache = request.app.state.bm25_cache
+    semaphore: asyncio.Semaphore = request.app.state.indexing_semaphore
+
+    try:
+        await asyncio.wait_for(semaphore.acquire(), timeout=0.05)
+    except TimeoutError as exc:
+        raise ServiceBusyError(
+            "Indexing capacity is currently busy. Please retry shortly."
+        ) from exc
+
+    reserved_indexing = False
+    indexing_generation: int | None = None
+    cancel_event = threading.Event()
+    try:
+        already_ready, ready_resp, chunks, indexing_generation = await anyio.to_thread.run_sync(
+            partial(
+                _reserve_indexing_slot,
+                session_factory,
+                document_id=document_id,
+                session_id=session.id,
+                embedding_model=embedding_provider.model_name,
+                embedding_version=embedding_provider.model_version,
+            )
+        )
+        if already_ready and ready_resp is not None:
+            return ready_resp
+
+        reserved_indexing = True
+        try:
+            indexed_count = await asyncio.wait_for(
+                anyio.to_thread.run_sync(
+                    partial(
+                        _embed_and_upsert_sync,
+                        chunks,
+                        session_id=session.id,
+                        document_id=document_id,
+                        indexing_generation=indexing_generation,
+                        session_factory=session_factory,
+                        cancel_event=cancel_event,
+                        embedding_provider=embedding_provider,
+                        vector_store=vector_store,
+                        batch_size=settings.embedding_batch_size,
+                    )
+                ),
+                timeout=settings.indexing_timeout_seconds,
+            )
+        except TimeoutError as exc:
+            cancel_event.set()
+            raise GatewayTimeoutError(
+                "Document indexing exceeded the allowed processing timeout.",
+                error_code="INDEXING_TIMEOUT",
+            ) from exc
+
+        result = await anyio.to_thread.run_sync(
+            partial(
+                _finalize_document_ready,
+                session_factory,
+                document_id=document_id,
+                session_id=session.id,
+                expected_generation=indexing_generation,
+                indexed_count=indexed_count,
+                expected_count=len(chunks),
+                embedding_model=embedding_provider.model_name,
+                embedding_version=embedding_provider.model_version,
+                collection_name=settings.qdrant_collection,
+                bm25_cache=bm25_cache,
+            )
+        )
+        await anyio.to_thread.run_sync(
+            partial(process_vector_cleanup_outbox, session_factory, vector_store)
+        )
+        return result
+    except AppError as exc:
+        cancel_event.set()
+        if reserved_indexing and exc.error_code not in ("DOCUMENT_NOT_FOUND", "UNAUTHORIZED"):
+            await anyio.to_thread.run_sync(
+                partial(
+                    _mark_document_failed,
+                    session_factory,
+                    document_id=document_id,
+                    session_id=session.id,
+                    failure_stage="indexing",
+                    error_code=exc.error_code,
+                    error_message=exc.message,
+                    collection_name=settings.qdrant_collection,
+                    expected_generation=indexing_generation,
+                )
+            )
+            await anyio.to_thread.run_sync(
+                partial(process_vector_cleanup_outbox, session_factory, vector_store)
+            )
+        raise
+    except asyncio.CancelledError:
+        cancel_event.set()
+        if reserved_indexing:
+            try:
+                await asyncio.shield(
+                    anyio.to_thread.run_sync(
+                        partial(
+                            _mark_document_failed,
+                            session_factory,
+                            document_id=document_id,
+                            session_id=session.id,
+                            failure_stage="indexing",
+                            error_code="INDEXING_CANCELLED",
+                            error_message="Document indexing was cancelled.",
+                            collection_name=settings.qdrant_collection,
+                            expected_generation=indexing_generation,
+                        )
+                    )
+                )
+            except Exception:
+                pass
+        raise
+    except Exception as exc:
+        cancel_event.set()
+        logger.error("Unexpected document indexing failure type=%s", type(exc).__name__)
+        if reserved_indexing:
+            await anyio.to_thread.run_sync(
+                partial(
+                    _mark_document_failed,
+                    session_factory,
+                    document_id=document_id,
+                    session_id=session.id,
+                    failure_stage="indexing",
+                    error_code="INDEXING_FAILED",
+                    error_message="Document indexing failed.",
+                    collection_name=settings.qdrant_collection,
+                    expected_generation=indexing_generation,
+                )
+            )
+            await anyio.to_thread.run_sync(
+                partial(process_vector_cleanup_outbox, session_factory, vector_store)
+            )
+        raise AppError("Failed to index document.") from exc
+    finally:
+        cancel_event.set()
+        if reserved_indexing:
+            try:
+                await anyio.to_thread.run_sync(
+                    partial(process_vector_cleanup_outbox, session_factory, vector_store)
+                )
+            except Exception:
+                pass
+        semaphore.release()
 
 
 @router.get("", response_model=DocumentListResponse, status_code=status.HTTP_200_OK)
@@ -503,12 +989,28 @@ def get_document_chunks(
 )
 def delete_document(
     document_id: UUID,
+    request: Request,
     session: SessionRecord = Depends(get_current_session),
     db: Session = Depends(get_db),
 ) -> DocumentDeleteResponse:
-    """Delete an owned document and cascade-delete all persisted chunks."""
+    """Delete an owned document, cascade chunks, and enqueue Qdrant vector cleanup."""
+    settings: Settings = request.app.state.settings
     doc = _get_owned_document(db, document_id=document_id, session_id=session.id)
     doc_id = doc.id
+    enqueue_vector_cleanup(
+        db,
+        session_id=session.id,
+        document_id=doc_id,
+        collection_name=settings.qdrant_collection,
+        reason="document_delete",
+    )
     db.delete(doc)
     db.commit()
+
+    bm25_cache: SessionBM25Cache = request.app.state.bm25_cache
+    bm25_cache.invalidate_session(session.id)
+
+    session_factory: sessionmaker[Session] = request.app.state.db_session_factory
+    vector_store: QdrantVectorStore = request.app.state.vector_store
+    process_vector_cleanup_outbox(session_factory, vector_store)
     return DocumentDeleteResponse(status="deleted", document_id=doc_id)

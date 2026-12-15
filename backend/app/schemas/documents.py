@@ -1,4 +1,4 @@
-"""Pydantic schemas for document ingestion and page-aware chunks."""
+"""Pydantic schemas for document ingestion, indexing lifecycle, and page-aware chunks."""
 
 from datetime import datetime
 from typing import Literal
@@ -18,9 +18,14 @@ class DocumentResponse(BaseModel):
     page_count: int | None
     extracted_char_count: int
     chunk_count: int
-    status: Literal["uploaded", "parsing", "parsed", "failed"]
-    error_code: str | None
-    error_message: str | None
+    indexed_chunk_count: int = 0
+    embedding_model: str | None = None
+    embedding_version: str | None = None
+    indexed_at: datetime | None = None
+    status: Literal["uploaded", "parsing", "parsed", "indexing", "ready", "failed"]
+    failure_stage: Literal["parsing", "indexing"] | None = None
+    error_code: str | None = None
+    error_message: str | None = None
     created_at: datetime
     updated_at: datetime
 

@@ -84,3 +84,21 @@ def test_production_accepts_valid_secret_and_origins() -> None:
     assert settings.app_env == "production"
     assert settings.allowed_origins == ["https://tutorgpt.example.com"]
     assert settings.session_cookie_secure is True
+
+
+def test_p1b_embedding_qdrant_and_retrieval_defaults() -> None:
+    settings = Settings()
+    assert settings.embedding_provider == "fastembed"
+    assert settings.embedding_dimensions == 384
+    assert settings.embedding_batch_size == 16
+    assert settings.model_max_input_tokens == 512
+    assert settings.qdrant_mode == "remote"
+    assert settings.qdrant_collection == "tutorgpt_chunks"
+    assert settings.retrieval_candidate_k == 20
+    assert settings.retrieval_default_top_k == 5
+    assert settings.retrieval_rrf_k == 60
+
+
+def test_chunk_overlap_must_be_less_than_target() -> None:
+    with pytest.raises(ValidationError):
+        Settings(chunk_target_tokens=128, chunk_overlap_tokens=128)

@@ -5,6 +5,7 @@ import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
+from functools import partial
 from uuid import uuid4
 
 import anyio
@@ -14,15 +15,19 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import OperationalError, ProgrammingError
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from backend.app.api.routes import documents, health, sessions
+from backend.app.api.routes import documents, health, retrieval, sessions
 from backend.app.core.config import Settings, get_settings
 from backend.app.core.errors import register_exception_handlers
 from backend.app.core.logging import configure_logging, redact_sensitive_text, request_id_ctx
 from backend.app.core.rate_limit import SlidingWindowRateLimiter
 from backend.app.core.security import purge_expired_sessions, recover_stale_documents
 from backend.app.ingestion.pdf_parser import ParsedPdfResult, parse_pdf_isolated
+from backend.app.providers.embeddings import EmbeddingProvider, build_embedding_provider
+from backend.app.rag.bm25 import SessionBM25Cache
 from backend.app.schemas.errors import ErrorResponse
 from backend.app.storage.database import build_db_engine, build_session_factory
+from backend.app.storage.outbox import process_vector_cleanup_outbox
+from backend.app.storage.vector_store import QdrantVectorStore, build_vector_store
 
 logger = logging.getLogger(__name__)
 PdfParserCallable = Callable[..., Awaitable[ParsedPdfResult]]
@@ -95,11 +100,27 @@ class UploadRequestSizeLimitMiddleware:
         await response(scope, receive, send)
 
 
-def _run_maintenance_cycle(session_factory, stale_after_seconds: int) -> None:
+def _run_maintenance_cycle(
+    session_factory,
+    vector_store: QdrantVectorStore,
+    bm25_cache: SessionBM25Cache,
+    *,
+    stale_after_seconds: int,
+    collection_name: str,
+) -> None:
     try:
         with session_factory() as db:
-            recover_stale_documents(db, stale_after_seconds=stale_after_seconds)
-            purge_expired_sessions(db)
+            recover_stale_documents(
+                db,
+                stale_after_seconds=stale_after_seconds,
+                collection_name=collection_name,
+            )
+            purge_expired_sessions(
+                db,
+                collection_name=collection_name,
+                bm25_cache=bm25_cache,
+            )
+        process_vector_cleanup_outbox(session_factory, vector_store)
     except (OperationalError, ProgrammingError):
         # Schema may not be migrated yet in standalone/health-only runs.
         logger.debug("Skipping startup/periodic DB maintenance before schema initialization")
@@ -111,6 +132,8 @@ def create_app(
     db_probe: health.DatabaseProbeCallable | None = None,
     qdrant_probe: health.QdrantProbeCallable | None = None,
     pdf_parser: PdfParserCallable | None = None,
+    embedding_provider: EmbeddingProvider | None = None,
+    vector_store: QdrantVectorStore | None = None,
 ) -> FastAPI:
     """Create and configure the FastAPI application without side-effect downloads."""
     resolved_settings = settings or get_settings()
@@ -118,22 +141,38 @@ def create_app(
 
     db_engine = build_db_engine(resolved_settings)
     db_session_factory = build_session_factory(db_engine)
+    resolved_embedder = embedding_provider or build_embedding_provider(resolved_settings)
+    resolved_vector_store = vector_store or build_vector_store(resolved_settings)
+    bm25_cache = SessionBM25Cache(
+        max_cached_sessions=resolved_settings.bm25_max_cached_sessions,
+        max_chunks_per_session=resolved_settings.bm25_max_chunks_per_session,
+    )
 
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
         await anyio.to_thread.run_sync(
-            _run_maintenance_cycle,
-            db_session_factory,
-            resolved_settings.stale_processing_timeout_seconds,
+            partial(
+                _run_maintenance_cycle,
+                db_session_factory,
+                resolved_vector_store,
+                bm25_cache,
+                stale_after_seconds=resolved_settings.stale_processing_timeout_seconds,
+                collection_name=resolved_settings.qdrant_collection,
+            )
         )
 
         async def _periodic_cleanup() -> None:
             while True:
                 await asyncio.sleep(resolved_settings.session_cleanup_interval_seconds)
                 await anyio.to_thread.run_sync(
-                    _run_maintenance_cycle,
-                    db_session_factory,
-                    resolved_settings.stale_processing_timeout_seconds,
+                    partial(
+                        _run_maintenance_cycle,
+                        db_session_factory,
+                        resolved_vector_store,
+                        bm25_cache,
+                        stale_after_seconds=resolved_settings.stale_processing_timeout_seconds,
+                        collection_name=resolved_settings.qdrant_collection,
+                    )
                 )
 
         cleanup_task = asyncio.create_task(_periodic_cleanup())
@@ -143,6 +182,7 @@ def create_app(
             cleanup_task.cancel()
             with suppress(asyncio.CancelledError):
                 await cleanup_task
+            resolved_vector_store.close()
             engine = getattr(app_instance.state, "db_engine", None)
             if engine is not None:
                 engine.dispose()
@@ -162,7 +202,13 @@ def create_app(
     application.state.ingestion_semaphore = asyncio.Semaphore(
         resolved_settings.max_concurrent_ingestions
     )
+    application.state.indexing_semaphore = asyncio.Semaphore(
+        resolved_settings.max_concurrent_indexing
+    )
     application.state.pdf_parser = pdf_parser or parse_pdf_isolated
+    application.state.embedding_provider = resolved_embedder
+    application.state.vector_store = resolved_vector_store
+    application.state.bm25_cache = bm25_cache
 
     allow_credentials = "*" not in resolved_settings.allowed_origins
     application.add_middleware(
@@ -210,6 +256,7 @@ def create_app(
     application.include_router(health.router)
     application.include_router(sessions.router)
     application.include_router(documents.router)
+    application.include_router(retrieval.router)
     return application
 
 

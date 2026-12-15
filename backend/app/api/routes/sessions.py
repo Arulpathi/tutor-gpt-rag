@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Depends, Request, Response, status
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from backend.app.core.config import Settings
 from backend.app.core.errors import RateLimitError
@@ -16,9 +16,12 @@ from backend.app.core.security import (
     set_session_cookies,
     verify_request_origin,
 )
+from backend.app.rag.bm25 import SessionBM25Cache
 from backend.app.schemas.sessions import SessionDeleteResponse, SessionResponse
 from backend.app.storage.database import get_db
 from backend.app.storage.models import DocumentRecord, SessionRecord
+from backend.app.storage.outbox import enqueue_vector_cleanup, process_vector_cleanup_outbox
+from backend.app.storage.vector_store import QdrantVectorStore
 
 router = APIRouter(prefix="/api/v1/sessions", tags=["sessions"])
 
@@ -71,8 +74,18 @@ def create_session(
             retry_after_seconds=retry_after,
         )
 
-    purge_expired_sessions(db)
+    bm25_cache: SessionBM25Cache = request.app.state.bm25_cache
+    purged = purge_expired_sessions(
+        db,
+        collection_name=settings.qdrant_collection,
+        bm25_cache=bm25_cache,
+    )
     session, raw_token = create_new_session(db, settings)
+    if purged > 0:
+        session_factory: sessionmaker[Session] = request.app.state.db_session_factory
+        vector_store: QdrantVectorStore = request.app.state.vector_store
+        process_vector_cleanup_outbox(session_factory, vector_store)
+
     set_session_cookies(
         response,
         raw_token=raw_token,
@@ -100,10 +113,25 @@ def delete_current_session(
     session: SessionRecord = Depends(get_current_session),
     db: Session = Depends(get_db),
 ) -> SessionDeleteResponse:
-    """Delete the authenticated session, cascading to all owned documents and chunks."""
+    """Delete the authenticated session, cascading to documents, chunks, and Qdrant vectors."""
     settings: Settings = request.app.state.settings
     session_id = session.id
+    enqueue_vector_cleanup(
+        db,
+        session_id=session_id,
+        document_id=None,
+        collection_name=settings.qdrant_collection,
+        reason="session_delete",
+    )
     db.delete(session)
     db.commit()
+
+    bm25_cache: SessionBM25Cache = request.app.state.bm25_cache
+    bm25_cache.invalidate_session(session_id)
+
+    session_factory: sessionmaker[Session] = request.app.state.db_session_factory
+    vector_store: QdrantVectorStore = request.app.state.vector_store
+    process_vector_cleanup_outbox(session_factory, vector_store)
+
     clear_session_cookies(response, settings)
     return SessionDeleteResponse(status="deleted", session_id=session_id)

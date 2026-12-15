@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import secrets
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 from fastapi import Depends, Request, Response
 from sqlalchemy import delete, select, update
@@ -11,8 +12,10 @@ from sqlalchemy.orm import Session
 
 from backend.app.core.config import Settings
 from backend.app.core.errors import ForbiddenError, UnauthorizedError
+from backend.app.rag.bm25 import SessionBM25Cache
 from backend.app.storage.database import get_db
 from backend.app.storage.models import DocumentRecord, SessionRecord, utc_now
+from backend.app.storage.outbox import enqueue_vector_cleanup
 
 _STATE_CHANGING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
@@ -87,11 +90,38 @@ def clear_session_cookies(response: Response, settings: Settings) -> None:
     )
 
 
-def purge_expired_sessions(db: Session, *, now: datetime | None = None) -> int:
-    """Delete expired sessions; ON DELETE CASCADE removes owned documents and chunks."""
+def purge_expired_sessions(
+    db: Session,
+    *,
+    now: datetime | None = None,
+    collection_name: str | None = None,
+    bm25_cache: SessionBM25Cache | None = None,
+) -> int:
+    """Delete expired sessions and enqueue vector cleanup + cache invalidation."""
     cutoff = now or utc_now()
-    result = db.execute(delete(SessionRecord).where(SessionRecord.expires_at <= cutoff))
+    expired_ids = list(
+        db.scalars(select(SessionRecord.id).where(SessionRecord.expires_at <= cutoff))
+    )
+    if not expired_ids:
+        return 0
+
+    if collection_name:
+        for sid in expired_ids:
+            enqueue_vector_cleanup(
+                db,
+                session_id=sid,
+                document_id=None,
+                collection_name=collection_name,
+                reason="session_expired",
+            )
+
+    result = db.execute(delete(SessionRecord).where(SessionRecord.id.in_(expired_ids)))
     db.commit()
+
+    if bm25_cache is not None:
+        for sid in expired_ids:
+            bm25_cache.invalidate_session(sid)
+
     return int(result.rowcount or 0)
 
 
@@ -100,11 +130,13 @@ def recover_stale_documents(
     *,
     stale_after_seconds: int,
     now: datetime | None = None,
+    collection_name: str | None = None,
 ) -> int:
-    """Transition interrupted uploaded/parsing documents past cutoff to failed state."""
+    """Transition interrupted uploaded/parsing/indexing documents to failed state."""
     current_time = now or utc_now()
     cutoff = current_time - timedelta(seconds=stale_after_seconds)
-    result = db.execute(
+
+    parse_res = db.execute(
         update(DocumentRecord)
         .where(
             DocumentRecord.status.in_(("uploaded", "parsing")),
@@ -112,13 +144,52 @@ def recover_stale_documents(
         )
         .values(
             status="failed",
+            failure_stage="parsing",
             error_code="INTERRUPTED_PROCESSING",
             error_message="Document processing was interrupted before completion.",
             updated_at=current_time,
         )
     )
+
+    stale_indexing_rows = db.execute(
+        select(
+            DocumentRecord.id,
+            DocumentRecord.session_id,
+            DocumentRecord.indexing_generation,
+        ).where(
+            DocumentRecord.status == "indexing",
+            DocumentRecord.updated_at <= cutoff,
+        )
+    ).all()
+
+    index_count = 0
+    if stale_indexing_rows:
+        stale_ids = [row[0] for row in stale_indexing_rows]
+        if collection_name:
+            for doc_id, sess_id, generation in stale_indexing_rows:
+                enqueue_vector_cleanup(
+                    db,
+                    session_id=sess_id,
+                    document_id=doc_id,
+                    indexing_generation=generation,
+                    collection_name=collection_name,
+                    reason="failed_indexing",
+                )
+        idx_res = db.execute(
+            update(DocumentRecord)
+            .where(DocumentRecord.id.in_(stale_ids))
+            .values(
+                status="failed",
+                failure_stage="indexing",
+                error_code="INTERRUPTED_INDEXING",
+                error_message="Document indexing was interrupted before completion.",
+                updated_at=current_time,
+            )
+        )
+        index_count = int(idx_res.rowcount or 0)
+
     db.commit()
-    return int(result.rowcount or 0)
+    return int(parse_res.rowcount or 0) + index_count
 
 
 def create_new_session(db: Session, settings: Settings) -> tuple[SessionRecord, str]:
@@ -193,6 +264,7 @@ def get_current_session(
 ) -> SessionRecord:
     """Authenticate current request using server-issued bearer token or HttpOnly cookie."""
     settings: Settings = request.app.state.settings
+    bm25_cache: SessionBM25Cache | None = getattr(request.app.state, "bm25_cache", None)
     bearer_token = _extract_bearer_token(request)
     cookie_token = request.cookies.get(settings.session_cookie_name)
 
@@ -212,8 +284,18 @@ def get_current_session(
 
     now = utc_now()
     if ensure_utc(session.expires_at) <= now:
+        expired_id: UUID = session.id
+        enqueue_vector_cleanup(
+            db,
+            session_id=expired_id,
+            document_id=None,
+            collection_name=settings.qdrant_collection,
+            reason="session_expired",
+        )
         db.delete(session)
         db.commit()
+        if bm25_cache is not None:
+            bm25_cache.invalidate_session(expired_id)
         raise UnauthorizedError("Session has expired. Please create a new session.")
 
     if using_cookie:

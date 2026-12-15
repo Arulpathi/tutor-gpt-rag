@@ -224,12 +224,69 @@ def _build_untrusted_injection_sample(output_path: Path) -> None:
     doc.build(story)
 
 
+def _build_benchmark_guide(output_path: Path) -> None:
+    styles = getSampleStyleSheet()
+    story = [
+        Paragraph("CS204-FICT Operations & Indexing Reference Guide", styles["Title"]),
+        Spacer(1, 10),
+        Paragraph(
+            "Section 1: Vector Index Configuration (HNSW-384). Passages from CS204-FICT are "
+            "embedded with BAAI/bge-small-en-v1.5 into 384-dimensional unit vectors using cosine "
+            "similarity. Collection compatibility checks reject mismatched vector dimensions "
+            "rather than silently deleting existing collections.",
+            styles["BodyText"],
+        ),
+        Spacer(1, 8),
+        Paragraph(
+            "Section 2: Outbox Consistency & Error Codes. Deletions and interrupted indexing "
+            "jobs write durable entries to vector_cleanup_outbox. When vector deletion fails, "
+            "error code ERR_OUTBOX_RETRY triggers exponential backoff up to 300 seconds, while "
+            "PostgreSQL remains authoritative during retrieval revalidation.",
+            styles["BodyText"],
+        ),
+        PageBreak(),
+        Paragraph("Section 3: Runtime Quotas & Resource Guards", styles["Heading1"]),
+        Spacer(1, 10),
+        Paragraph(
+            "Each anonymous session enforces a 5-document active limit and a 25 MB cumulative "
+            "storage cap. Untrusted PDF parsing runs in an isolated child process with a "
+            "30-second kill timeout and best-effort POSIX RLIMIT_AS memory cap of 512 MB.",
+            styles["BodyText"],
+        ),
+        Spacer(1, 10),
+    ]
+    limits_table = Table(
+        [
+            ["Guardrail", "Configured Default", "Error Code"],
+            ["Max Upload File Size", "10 MB", "FILE_TOO_LARGE"],
+            ["Max PDF Pages", "100 pages", "PAGE_LIMIT_EXCEEDED"],
+            ["Session Active Quota", "5 documents / 25 MB", "DOCUMENT_QUOTA_EXCEEDED"],
+            ["Subprocess Worker Timeout", "30 seconds", "PARSER_TIMEOUT"],
+        ],
+        repeatRows=1,
+    )
+    limits_table.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#2b6cb0")),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
+                ("PADDING", (0, 0), (-1, -1), 6),
+            ]
+        )
+    )
+    story.append(limits_table)
+    doc = SimpleDocTemplate(str(output_path), pagesize=letter)
+    doc.build(story)
+
+
 def generate_all(output_dir: Path) -> list[Path]:
     """Generate all synthetic digital PDFs into output_dir."""
     output_dir.mkdir(parents=True, exist_ok=True)
     targets = [
         (output_dir / "cs204_lecture_notes.pdf", _build_lecture_notes),
         (output_dir / "cs204_syllabus.pdf", _build_syllabus),
+        (output_dir / "cs204_benchmark_guide.pdf", _build_benchmark_guide),
         (output_dir / "untrusted_injection_sample.pdf", _build_untrusted_injection_sample),
     ]
     created: list[Path] = []
