@@ -78,12 +78,30 @@ def test_production_accepts_valid_secret_and_origins() -> None:
     settings = Settings(
         app_env="production",
         session_secret=SecretStr("a_very_strong_random_session_secret_value_123456"),
+        database_url="postgres://user:pass@ep-neon.us-east-2.aws.neon.tech/neondb?sslmode=require",
         allowed_origins="https://tutorgpt.example.com",
         session_cookie_secure=True,
     )
     assert settings.app_env == "production"
     assert settings.allowed_origins == ["https://tutorgpt.example.com"]
     assert settings.session_cookie_secure is True
+    assert settings.database_url.startswith("postgresql+psycopg://")
+
+
+def test_production_rejects_sqlite_fallback() -> None:
+    with pytest.raises(ValidationError):
+        Settings(
+            app_env="production",
+            session_secret=SecretStr("a_very_strong_random_session_secret_value_123456"),
+            database_url="sqlite:///./tutorgpt.db",
+            allowed_origins="https://tutorgpt.example.com",
+            session_cookie_secure=True,
+        )
+
+
+def test_require_proxy_shared_secret_validation() -> None:
+    with pytest.raises(ValidationError):
+        Settings(require_proxy_shared_secret=True, proxy_shared_secret=SecretStr("short"))
 
 
 def test_p1b_embedding_qdrant_and_retrieval_defaults() -> None:

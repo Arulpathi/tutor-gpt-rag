@@ -1,6 +1,6 @@
 # Project Progress — TutorGPT (`tutor-gpt-rag`)
 
-**Current Phase:** P2 Merged (`main`); Starting P3 Live Evaluation & Deployment Closure  
+**Current Phase:** P3 Deployment Closure & Production Hardening (`feature/p3-live-evaluation-deployment-closure`, Blocked at User `GROQ_API_KEY` & Cloud Account Gate)  
 **Merged P0 PR #1 (`main`):** [`9f601d6`](https://github.com/Arulpathi/tutor-gpt-rag/commit/9f601d6f96b191edcdcc7dfc377ac76ee68973ec) ([CI Run `49356403916`](https://github.com/Arulpathi/tutor-gpt-rag/actions/runs/49356403916))  
 **Merged P1A PR #2 (`main`):** [`3a12cda`](https://github.com/Arulpathi/tutor-gpt-rag/commit/3a12cdaf13bbaa698b9eba67097d07eb9eb56a9f) ([CI Run `49474497995`](https://github.com/Arulpathi/tutor-gpt-rag/actions/runs/49474497995))  
 **Merged P1B PR #3 (`main`):** [`5825d16`](https://github.com/Arulpathi/tutor-gpt-rag/commit/5825d162c66de4238042cffc011dacf6bfeb0760) ([CI Run `49483991323`](https://github.com/Arulpathi/tutor-gpt-rag/actions/runs/49483991323))  
@@ -45,8 +45,11 @@
 
 ---
 
-## Remaining Blockers / Next Milestone (P3)
+## In Progress / Gate-Blocked: P3 — Live Groq Evaluation & Free-First Deployment Closure (`feature/p3-live-evaluation-deployment-closure`)
 
-- [ ] Execute opt-in live `GROQ_API_KEY` quality evaluation (`eval/run_generation_eval.py --mode live`) once a free-tier Groq credential is configured (`Not Measured` — blocked on missing `GROQ_API_KEY`).
-- [ ] Complete free-first deployment architecture verification, production configuration packaging, backend resource measurement, and deployment/portfolio documentation on `feature/p3-live-evaluation-deployment-closure`.
+- [x] **Public Backend Protection & Fail-Closed Production Config (`config.py`, `main.py`, `documents.py`, `frontend/app/api/**`):** Added optional constant-time `PROXY_SHARED_SECRET` (`X-TutorGPT-Proxy-Secret` -> `403 FORBIDDEN_DIRECT_ACCESS`), fail-closed `APP_ENV=production` SQLite rejection (`Neon` `postgres://...?sslmode=require` normalization verified), optional `PUBLIC_DEMO_ONLY_MODE` synthetic SHA-256 upload restriction (`403 PUBLIC_SYNTHETIC_DEMO_ONLY`), dynamic client upload limit display from `session.max_upload_bytes`, and backend regression tests (`test_production_security.py`, `test_config.py`).
+- [x] **Portable Packaging, Env Templates & Live Probe Utility:** Configurable `PORT` in `Dockerfile` (`--workers 1`), `.env.production.example` (`MAX_UPLOAD_BYTES=4194304` aligned to Vercel Hobby's `4.5 MB` cap), `frontend/.env.production.example`, and single-call [`scripts/verify_groq_capability.py`](../scripts/verify_groq_capability.py).
+- [x] **Official Free-Tier Hosting Audit & Runbook (`docs/DEPLOYMENT.md`):** Documented verified limits across `Vercel Hobby` (`4.5 MB` body cap, `300s` Fluid Compute), `HF Docker Spaces` (`2 vCPU`, `16 GB RAM`, `48h` sleep, `MIT`-licensed BGE weights), `Render Free` (`512 MB RAM` ONNX OOM risk), `Neon Free` (`1 GB` / `100 CU-h` / `5-min` suspend), `Qdrant Cloud Free` (`1 GB` / `1-wk` suspend / `4-wk` deletion), and `Groq` (`openai/gpt-oss-20b`: `30 RPM`, `1,000 RPD`, `8,000 TPM`, `200,000 TPD`), with honest **Not Measured** disclosure for combined live concurrent container RSS.
+- [ ] **Blocked at User Gate #1 (`GROQ_API_KEY`):** No `GROQ_API_KEY` is configured in environment or CI; live capability probe and `eval/run_generation_eval.py --mode live` remain **Not Measured** until supplied.
+- [ ] **Blocked at User Gate #2 (Cloud Account Provisioning Approval):** Live Neon, Qdrant Cloud, HF Docker Space, and Vercel Hobby deployment await explicit user account provisioning and approval (`$0` billing preserved).
 - [ ] Optional post-V1 OCR (`pytesseract`) and DOCX/Markdown ingestion.

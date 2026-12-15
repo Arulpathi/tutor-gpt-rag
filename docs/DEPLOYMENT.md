@@ -1,67 +1,81 @@
-# Deployment & Free-First Feasibility Analysis — TutorGPT (`tutor-gpt-rag`)
+# Deployment Architecture & Free-First Hosting Guide — TutorGPT (`tutor-gpt-rag`)
 
-> **Status:** P2 builds and verifies the complete 4-service Docker Compose stack locally (`frontend` + `backend` + `postgres` + `qdrant`). **No cloud deployment or paid billing has been enabled yet**; this document evaluates verified free-tier platform constraints for P3.
+> **Deployment Status:** **Verified Locally & in Full-Stack CI — Not Yet Cloud Deployed (`$0` Billing Preserved)**  
+> Production environment templates (`.env.production.example`, `frontend/.env.production.example`), portable container packaging (`Dockerfile`, `frontend/Dockerfile`), and BFF-to-backend shared secret enforcement (`PROXY_SHARED_SECRET`) are implemented and ready. Cloud rollout awaits user credential configuration (`GROQ_API_KEY`, Neon, Qdrant Cloud, Vercel, HF Docker Space eligibility check) — **no paid services or billing accounts are enabled**.
 
 ---
 
-## 1. Resource Profile & Architectural Constraints
+## 1. Resource Footprint & Measurement Honesty
 
-| Component | Measured / Expected Footprint | Persistence & Runtime Sensitivity |
+| Component | Measured / Documented Footprint | Operational & Resource Sensitivity |
 | :--- | :--- | :--- |
-| **Next.js 15 (`frontend/`)** | Lightweight Node 22 standalone SSR/proxy (`~80–150 MB` RAM) | Stateless; holds `BACKEND_INTERNAL_URL`, bundles `data/samples/` for `/api/demo`, forwards first-party cookies & CSRF tokens without storing credentials in `localStorage`. |
-| **FastAPI (`backend/`)** | Python 3.12 + `FastEmbed` ONNX (`BAAI/bge-small-en-v1.5`: `~67 MB` quantized weights / `191.52 MB` HF cache; **`313.0 MB` peak container RSS measured during retrieval benchmark**) + isolated `pypdf` child process | Needs `>= 1 GB` RAM headroom for comfortable concurrent parsing & ONNX inference; ephemeral container FS loses downloaded HF cache on cold restart unless baked into image or cached. |
-| **PostgreSQL 16** | Authoritative metadata (`sessions`, `documents`, `document_chunks`, `conversations`, `vector_cleanup_outbox`) | Must be persistent & always reachable over TLS (`DATABASE_URL` via `psycopg`). |
-| **Qdrant v1.13+** | 384-dim cosine vector store (IDs + filtering metadata only, zero raw text) | Persistent external cluster or local volume; temporary unavailability triggers safe `503` / outbox retries. |
-| **Groq API (`openai/gpt-oss-20b`)** | External HTTPS inference (`GROQ_API_KEY` server-only) | Subject to free-tier RPM/TPM limits; protected by explicit user consent + `LLM_SERVER_OUTBOUND_LIMIT` + `retrieval_only_fallback`. |
+| **Next.js `16.5.1` (`frontend/`)** | Node 22 standalone server (`~80–150 MB` RAM) | Stateless BFF proxy; holds `BACKEND_INTERNAL_URL` and server-only `BACKEND_PROXY_SECRET`, bundles `data/samples/` for `/api/demo`, preserves `Secure` + `HttpOnly` cookies in production. |
+| **FastAPI (`backend/`)** | Python 3.12 + `FastEmbed` ONNX (`BAAI/bge-small-en-v1.5`, MIT License: `~67 MB` quantized ONNX weights / `191.52 MB` HF Hub cache; **`313.0 MB` peak container RSS measured during retrieval benchmark**) | Combined concurrent load RSS (cold ONNX load + `pypdf` subprocess + indexing + live Groq HTTP) is **Not Measured locally** (Docker Desktop engine unavailable in sandbox) — conservatively plan **`>= 1 GB` RAM** with `--workers 1` and `MAX_CONCURRENT_INGESTIONS=1`. |
+| **PostgreSQL 16 (Neon)** | Authoritative relational store (`sessions`, `documents`, `document_chunks`, `conversations`, `vector_cleanup_outbox`) | Requires TLS (`?sslmode=require`); normalizes `postgres://` and `postgresql://` URLs to `postgresql+psycopg://`; SQLite is disallowed when `APP_ENV=production`. |
+| **Qdrant (`v1.13+`)** | `384d` cosine vectors + minimal ownership metadata (`0` raw document text) | Auto-suspends after `1 week` and deletes after `4 weeks` on free cloud tier; use persistent API-key authenticated cluster. |
+| **Groq API (`openai/gpt-oss-20b`)** | External HTTPS OpenAI-compatible JSON Schema endpoint | **Verified free-tier limits:** `30 RPM`, `1,000 RPD`, **`8,000 TPM`**, `200,000 TPD` (organization-wide per model). Protected by explicit consent + `LLM_SERVER_OUTBOUND_LIMIT` + `retrieval_only_fallback`. |
 
 ---
 
-## 2. Verified Free-Tier Platform Limits
+## 2. Verified Free-Tier Platform Comparison (Checked Current Docs)
 
-All figures below were checked against official platform documentation during P2 planning:
+1. **Vercel Hobby Plan (`frontend/` — Recommended Frontend Host)**
+   - **Limits:** `$0/month` (strictly non-commercial personal/portfolio use); **hard `4.5 MB` incoming request/response body cap** (`FUNCTION_PAYLOAD_TOO_LARGE` above `4.5 MB`); Fluid Compute duration up to `300s` (`maxDuration` configurable).
+   - **Critical Integration Impact:** Because Next.js `/api/v1/documents` proxies multipart PDFs through Vercel Functions, **the local `10 MB` upload cap MUST be reduced to `4 MB` (`MAX_UPLOAD_BYTES=4194304`, `PROXY_MAX_UPLOAD_BYTES=4456448`) when hosting `frontend/` on Vercel Hobby**, OR deploy `/api/demo` public mode via `PUBLIC_DEMO_ONLY_MODE=true`. `DocumentLibrary` reads `session.max_upload_bytes` dynamically so the UI matches backend policy.
 
-1. **Vercel Hobby Plan (`frontend/`):**
-   - **Cost & Eligibility:** `$0/month` — **strictly for personal, non-commercial portfolio/learning use**.
-   - **Limits:** `100 GB` fast data transfer/month, `1,000,000` edge requests/month, `1,000,000` serverless function invocations/month, `4 hours` active CPU/month, `360 GB-hours` provisioned memory/month, `2` daily cron jobs max.
-   - **Same-Origin Suitability:** Next.js Route Handlers (`/api/v1/[...path]`, `/api/demo`) run server-side on Vercel and forward `HttpOnly`, `SameSite=Lax`, `Secure` cookies over a single first-party origin (`https://<app>.vercel.app`), avoiding cross-origin cookie blocking (`__Host-`/third-party cookie restrictions) and wildcard CORS.
+2. **Hugging Face Docker Spaces (`cpu-basic`, `$0/hr` — Recommended Backend Candidate)**
+   - **Limits:** `2 vCPU`, **`16 GB RAM`**, `50 GB` non-persistent disk, supports custom Docker (`PORT=7860` supported via configurable `PORT` in `Dockerfile`), **auto-sleeps after `48 hours` of inactivity**, public or private visibility toggles (subject to account eligibility checks for compute-backed Docker Spaces).
+   - **Why Preferred over Render Free:** `16 GB RAM` cleanly accommodates FastEmbed ONNX (`313 MB+`), `pypdf` isolated child processes, and in-memory BM25 caches without `512 MB` OOM kills.
+   - **Model Weight Licensing Check:** `BAAI/bge-small-en-v1.5` and `Qdrant/bge-small-en-v1.5-onnx-Q` are **MIT-licensed**, allowing permissive container caching.
 
-2. **Render Free Web Service (`backend/` candidate):**
-   - **Limits:** `$0/month`, **`512 MB` RAM**, **`0.1` CPU**, `750` free instance hours/month, ephemeral filesystem.
-   - **Sleep & Cold Start:** Spins down after **`15 minutes` of inactivity**; next request triggers **`~60s` cold start**. Restarts wipe temporary `/tmp` and unpersisted HF caches.
-   - **Critical Risk:** Because `FastEmbed` ONNX measured **`313.0 MB` peak container RSS** alone, adding Uvicorn + SQLAlchemy + a `pypdf` subprocess inside **`512 MB` RAM** gives minimal headroom and risks OOM kills under concurrent requests unless strictly serialized (`--workers 1`, `MAX_CONCURRENT_INGESTIONS=1`, `MAX_CONCURRENT_INDEXING=1`).
+3. **Render Free Web Service (Fallback Container Host — Constrained)**
+   - **Limits:** `512 MB RAM`, `0.1 vCPU`, `750` free instance hours/month, ephemeral disk, **spins down after `15 minutes` of inactivity** (`~60s` cold start).
+   - **Risk Assessment:** Because baseline `FastEmbed` retrieval alone measured `313.0 MB` peak container RSS, **`512 MB RAM` provides minimal headroom for `pypdf` child parsing + Uvicorn** and risks OOM termination under simultaneous uploads unless `PUBLIC_DEMO_ONLY_MODE=true`, `--workers 1`, and `EMBEDDING_BATCH_SIZE=8` are strictly enforced and measured under load.
 
-3. **Hugging Face Spaces (`cpu-basic` `backend/` candidate):**
-   - **Limits:** `$0/hr` hardware (`2` vCPUs, **`16 GB` RAM**, `50 GB` non-persistent disk), auto-sleeps after inactivity.
-   - **Account Eligibility Caveat:** Docker/compute-backed Spaces can carry account plan eligibility requirements depending on current HF policies (whereas Static HTML Spaces have none). Verify Docker Space creation eligibility cleanly before selecting. When eligible, `16 GB` RAM completely eliminates the `512 MB` FastEmbed OOM bottleneck.
+4. **Neon Free PostgreSQL**
+   - **Limits:** `$0/month`, `1 GB` storage per project, `100 CU-hours/month` (autoscales up to `2 CU`), `5 GB` public egress/month, autoscales to zero after `5 minutes` inactivity (`DB_CONNECT_TIMEOUT_SECONDS=5` handles wake latency cleanly).
 
-4. **Neon PostgreSQL Free Plan (`postgres`):**
-   - **Limits:** `$0/month`, **`1 GB` storage per project** (`20 GB` account cap), **`100` CU-hours/month** (scales up to `2` CU when active), `5 GB` public egress/month, auto-scales to zero after **`5 minutes` inactivity** (`<1s` wake latency).
-   - **Suitability:** Well suited for TutorGPT metadata; cold wake-up adds minor latency on the first query after idle periods (`DB_CONNECT_TIMEOUT_SECONDS=5` recommended if waking from scale-to-zero).
+5. **Qdrant Cloud Free Cluster**
+   - **Limits:** `$0/month`, `1 GB RAM`, `0.5 vCPU`, `4 GB` disk, single node; **automatically suspended after `1 week` of inactivity and permanently deleted after `4 weeks`** if inactive. Never treat Qdrant Cloud Free as an unbacked durable database; PostgreSQL remains source of truth and re-indexing is required if an inactive cluster is purged.
 
-5. **Qdrant Cloud Free Cluster (`qdrant`):**
-   - **Limits:** `$0/month`, **`1 GB` RAM**, `0.5` vCPU, **`4 GB` disk** (~1M vectors), single node, zero uptime SLA.
-   - **Inactivity Rule:** Free clusters are **automatically suspended after `1 week` of inactivity and permanently deleted after `4 weeks`** if not reactivated. Collections must be re-initialized (`ensure_collection_ready`) or re-seeded if suspended/deleted after extended idle periods.
-
----
-
-## 3. Session Security, HTTPS & Proxy Routing in Production
-
-1. **Same-Origin Routing:** Browser requests hit `https://<frontend-host>/api/v1/*` and `/api/demo`. The Next.js Route Handler forwards exclusively allowlisted routes (`isAllowedApiPath`) to `BACKEND_INTERNAL_URL` with zero client-controlled URL parameters (preventing SSRF).
-2. **Cookies & CSRF:**
-   - Set `SESSION_COOKIE_SECURE=true` in production (`app_env=production` enforces this invariant automatically in `Settings`).
-   - Next.js proxy preserves `HttpOnly` and `SameSite=Lax` flags when downstream traffic is HTTPS (`X-Forwarded-Proto: https`) and strips `Secure` **only** when running plain HTTP on `127.0.0.1` locally.
-   - Do **not** switch to `localStorage` tokens or wildcard `ALLOWED_ORIGINS=["*"]`.
-   - Set `ALLOWED_ORIGINS=["https://<frontend-host>"]` on FastAPI so backend origin verification matches the browser origin forwarded by the proxy.
+6. **Groq Free-Tier API (`openai/gpt-oss-20b`)**
+   - **Limits:** `30 RPM`, `1,000 RPD`, **`8,000 TPM`**, `200,000 TPD` (org-wide per model).
+   - **Budgeting Implication:** Default prompt ceiling (`3,000` evidence tokens + `6` history turns + system/schema + `700` output tokens) uses ~`2,500–4,200` tokens per chat turn, giving an effective ceiling of `~2` full turns/minute on `openai/gpt-oss-20b` under free-tier `8,000 TPM`. Lower `CHAT_EVIDENCE_MAX_TOKENS` (e.g., `2000`) if multi-user concurrent demos trigger `429`.
 
 ---
 
-## 4. Recommended P3 Deployment Architecture (Free-First)
+## 3. Public Backend Protection & Production Invariants
 
-- **Recommended Layout (if `>= 1 GB` RAM Docker backend host is available cleanly at `$0`):**
-  1. **Frontend:** Vercel Hobby (`Next.js 15`, same-origin `/api/v1/*` + `/api/demo` proxy).
-  2. **Backend API:** Docker container host with `>= 1–2 GB` RAM (e.g., eligible Hugging Face Space Docker runtime, or approved host), single worker (`--workers 1`), `BAAI/bge-small-en-v1.5` ONNX cache warmed on startup/image build, `GROQ_API_KEY` stored exclusively in backend secrets.
-  3. **Metadata DB:** Neon Free PostgreSQL (`1 GB`, `alembic upgrade head` run pre-boot, `DB_CONNECT_TIMEOUT_SECONDS=5`).
-  4. **Vector DB:** Qdrant Cloud Free (`1 GB` cluster, API key over HTTPS).
-- **Constrained Fallback (if using Render Free `512 MB`):**
-  - Pre-download ONNX model in image OR test peak RSS under `--workers 1`, `MAX_CONCURRENT_INGESTIONS=1`, `MAX_CONCURRENT_INDEXING=1`, `EMBEDDING_BATCH_SIZE=8`. Do not promise zero-OOM availability on `512 MB` until measured cleanly under load.
-- **No Unmeasured Guarantees:** Sleeping instances (Render `15 min`, Neon `5 min`, Qdrant `1 week` suspend / `4 week` delete) mean P3 must include a `/ready` warmup note and synthetic-demo re-seed resilience without claiming 24/7 HA SLA.
+- **Do Not Rely on CORS Alone:** `REQUIRE_PROXY_SHARED_SECRET=true` paired with `PROXY_SHARED_SECRET` (FastAPI) and matching `BACKEND_PROXY_SECRET` (Next.js server env) blocks direct bypass callers against `/api/v1/*` with `403 FORBIDDEN_DIRECT_ACCESS` via constant-time `secrets.compare_digest`, while keeping `/health` and `/ready` reachable for platform probes.
+- **No Unverified Proxy Header Trust:** `frontend/lib/proxy.ts` never strips `Secure` in production and never trusts `X-Forwarded-Proto`. `ALLOWED_ORIGINS` rejects `*`, `DATABASE_URL` rejects `sqlite://`, and `SESSION_SECRET` enforces `>= 32` chars in `APP_ENV=production`.
+- **Optional Public Demo-Only Safeguard:** Setting `PUBLIC_DEMO_ONLY_MODE=true` restricts `POST /api/v1/documents` exclusively to SHA-256 hashes matching the `4` curated synthetic sample PDFs (`PUBLIC_SYNTHETIC_DEMO_ONLY`), eliminating untrusted public PDF ingestion risk while letting recruiters test `/api/demo`, hybrid search, and grounded citations interactively.
+
+---
+
+## 4. Step-by-Step Zero-Cost Production Deployment Runbook
+
+1. **Provision Neon PostgreSQL (Free):**
+   - Create project -> copy pooled/direct TLS connection string (`postgres://...?sslmode=require`).
+   - Run Alembic schema migration from a verified Python 3.12 shell (never from public browser traffic):
+     ```powershell
+     $env:DATABASE_URL = "postgresql://USER:PASSWORD@ep-your-project.us-east-2.aws.neon.tech/neondb?sslmode=require"
+     alembic upgrade head
+     ```
+2. **Provision Qdrant Cloud Free Cluster:**
+   - Create `1 GB` cluster -> note HTTPS `:6333` cluster URL and generate a cluster API key.
+   - Note: First indexing or collection check initializes `tutorgpt_chunks` (`384d`, Cosine) safely without overwriting mismatched schemas.
+3. **Configure Groq Free API Key:**
+   - Generate a project-scoped `GROQ_API_KEY` at `https://console.groq.com`.
+   - Run single-request verification before deployment:
+     ```powershell
+     $env:GROQ_API_KEY = "gsk_..."
+     python -m scripts.verify_groq_capability --execute
+     ```
+4. **Deploy FastAPI Container (Hugging Face Docker Space or Approved `>=1 GB` Host):**
+   - Copy values from [`.env.production.example`](../.env.production.example) into private Space Secrets / env settings (`APP_ENV=production`, `PORT=7860`, strong `SESSION_SECRET`, `PROXY_SHARED_SECRET`, `DATABASE_URL`, `QDRANT_URL`, `QDRANT_API_KEY`, `GROQ_API_KEY`, `MAX_UPLOAD_BYTES=4194304`, `ALLOWED_ORIGINS=["https://<vercel-app>.vercel.app"]`).
+   - Keep Space hardware on `cpu-basic` (`2 vCPU / 16 GB RAM / $0/hr`), single Uvicorn worker (`--workers 1` default in `Dockerfile`).
+   - Verify `https://<backend-host>/health` and `https://<backend-host>/ready` return `200 OK` (and `POST /api/v1/sessions` without `X-TutorGPT-Proxy-Secret` returns `403 FORBIDDEN_DIRECT_ACCESS`).
+5. **Deploy Next.js Frontend (Vercel Hobby):**
+   - Set Root Directory to `frontend/`.
+   - Configure Server Environment Variables from [`frontend/.env.production.example`](../frontend/.env.production.example): `BACKEND_INTERNAL_URL`, `BACKEND_PROXY_SECRET`, `PROXY_MAX_UPLOAD_BYTES=4456448`, `ALLOW_INSECURE_LOCAL_COOKIES=false`. Keep zero credentials in `NEXT_PUBLIC_*`.
+   - Deploy and run smoke test: load landing page -> Launch Synthetic Demo -> test Retrieval-Only Excerpts -> accept Consent Modal -> ask question + verify `[E#]` Evidence Drawer -> check cookie attributes (`HttpOnly`, `SameSite=Lax`, `Secure`) -> confirm Reset Session & Clear Data.

@@ -51,6 +51,8 @@ export function DocumentLibrary({
   const [docPendingDelete, setDocPendingDelete] = useState<DocumentResponse | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
 
+  const maxUploadBytes = session?.max_upload_bytes ?? MAX_CLIENT_UPLOAD_BYTES;
+
   const handleSelectedFile = async (file: File | undefined) => {
     if (!file) return;
     setClientError(null);
@@ -63,8 +65,8 @@ export function DocumentLibrary({
       setClientError("Selected PDF file is empty (0 bytes).");
       return;
     }
-    if (file.size > MAX_CLIENT_UPLOAD_BYTES) {
-      setClientError("File exceeds the 10 MB upload limit.");
+    if (file.size > maxUploadBytes) {
+      setClientError(`File exceeds the ${formatBytes(maxUploadBytes)} upload limit.`);
       return;
     }
 
@@ -136,7 +138,7 @@ export function DocumentLibrary({
             Drop PDF here or <span className="text-[var(--accent-primary)] underline">browse</span>
           </span>
           <span className="text-[11px] text-[var(--text-secondary)]">
-            Digital PDF only · Max 10 MB · 100 pages
+            Digital PDF only · Max {formatBytes(maxUploadBytes)} · 100 pages
           </span>
         </label>
 

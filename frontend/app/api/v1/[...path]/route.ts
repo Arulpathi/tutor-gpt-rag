@@ -50,6 +50,9 @@ async function proxyRequest(
   targetUrl.search = request.nextUrl.search;
 
   const headers = new Headers();
+  const proxySecret = process.env.BACKEND_PROXY_SECRET?.trim();
+  if (proxySecret) headers.set("x-tutorgpt-proxy-secret", proxySecret);
+
   const cookieHeader = request.headers.get("cookie");
   if (cookieHeader) headers.set("cookie", cookieHeader);
 

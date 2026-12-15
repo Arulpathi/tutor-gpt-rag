@@ -193,4 +193,24 @@ describe("Proxy and Demo Route Security Hardening", () => {
     expect(b1.uploaded_count).toBe(0);
     expect(b1.indexed_count).toBe(3);
   });
+
+  it("forwards BACKEND_PROXY_SECRET header cleanly to FastAPI without exposing it to callers", async () => {
+    process.env.BACKEND_PROXY_SECRET = "service-secret-xyz-123";
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ session_id: "s1", csrf_token: "tok" }), {
+        status: 201,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const req = new NextRequest("http://127.0.0.1:3000/api/v1/sessions", {
+      method: "POST",
+    });
+    const res = await proxyPost(req, { params: Promise.resolve({ path: ["sessions"] }) });
+    expect(res.status).toBe(201);
+    const forwardedHeaders = fetchMock.mock.calls[0]?.[1]?.headers as Headers;
+    expect(forwardedHeaders.get("x-tutorgpt-proxy-secret")).toBe("service-secret-xyz-123");
+    expect(res.headers.get("x-tutorgpt-proxy-secret")).toBeNull();
+  });
 });

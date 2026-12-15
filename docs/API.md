@@ -42,7 +42,7 @@ Server-issued `HttpOnly`, `SameSite=Lax` cookies backed by HMAC-SHA256 hashes, p
 
 All endpoints require an authenticated session and enforce strict ownership (`404 DOCUMENT_NOT_FOUND` on cross-session/missing IDs).
 
-- `POST /api/v1/documents` — Upload & isolate-parse digital PDF (`201 Created`, lifecycle `uploaded -> parsing -> parsed | failed`).
+- `POST /api/v1/documents` — Upload & isolate-parse digital PDF (`201 Created`, lifecycle `uploaded -> parsing -> parsed | failed`; `MAX_UPLOAD_BYTES` default `10 MB` locally / `4 MB` recommended for Vercel Hobby in `.env.production.example`). When `PUBLIC_DEMO_ONLY_MODE=true`, non-allowlisted SHA-256 uploads return `403 PUBLIC_SYNTHETIC_DEMO_ONLY`. When `PROXY_SHARED_SECRET` is configured, `/api/v1/*` requests missing matching `X-TutorGPT-Proxy-Secret` return `403 FORBIDDEN_DIRECT_ACCESS`.
 - `POST /api/v1/documents/{document_id}/index` — Idempotent FastEmbed + Qdrant vector indexing (`200 OK`, `parsed -> indexing -> ready`).
 - `GET /api/v1/documents` / `GET /api/v1/documents/{document_id}` / `GET /api/v1/documents/{document_id}/chunks`
 - `DELETE /api/v1/documents/{document_id}` — Enqueues generation-unscoped Qdrant deletion, deletes document + chunks, **conservatively redacts entire affected assistant responses (`SOURCE_DELETED_REDACTED`) and excludes them from future LLM context** (`200 OK`).

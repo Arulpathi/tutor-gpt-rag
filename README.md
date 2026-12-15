@@ -1,8 +1,9 @@
 # TutorGPT — Citation-Grounded AI Document Intelligence
 
-> **Current Status:** **P2 Implemented (Pending Review) — Next.js 15 Workspace Frontend + FastAPI Modular Monolith (`0.4.0`) + Docker Compose 4-Service Stack**  
-> **Live Public URL:** *Not Yet Deployed* (P2 prepares [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for P3 review; no live cloud service or paid billing is enabled yet).  
-> **Live Groq Evaluation:** **Not Measured** (`GROQ_API_KEY` not configured in environment; offline deterministic generation eval, mocked Groq HTTP tests, and real Compose + FastEmbed + PostgreSQL 16 + Qdrant E2E verify the full stack).
+> **Current Status:** **P0–P2 Merged on `main`; P3 Production Hardening & Deployment Runbook Open (PR Pending Review)**  
+> **Live Public URL:** *Not Yet Deployed* ([`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) documents verified free-tier platform constraints and zero-cost rollout steps; **no cloud deployment or paid billing is enabled yet**).  
+> **Live Groq Evaluation:** **Not Measured** (`GROQ_API_KEY` not configured in environment; [`scripts/verify_groq_capability.py`](scripts/verify_groq_capability.py) and [`eval/run_generation_eval.py`](eval/run_generation_eval.py) are ready once a free-tier key is provided).  
+> **Repository Visibility & License:** `Arulpathi/tutor-gpt-rag` and `Arulpathi/TutorGPT` remain **Private**; no open-source license file has been selected yet pending final ownership/dependency review.
 
 ---
 
@@ -23,7 +24,7 @@
 
 ---
 
-## Implemented (P0–P2) vs. Planned (P3 / Post-V1)
+## Implemented (P0–P3 Prep) vs. Pending User Secret/Approval Gates
 
 - **Implemented in P0–P1C (Merged to `main`):**
   - FastAPI modular monolith (`backend/app/main.py`, v`0.4.0`) with zero network calls or weight downloads at import time
@@ -33,13 +34,15 @@
   - FastEmbed (`BAAI/bge-small-en-v1.5`, pinned HF revision) + Qdrant (`384d` cosine, generation-fenced outbox cleanup, model/version isolation) + Okapi BM25 + Hybrid RRF (`k=60`) via `POST /api/v1/retrieval/search`
   - Modular `LLMProvider` (`GroqLLMProvider` with `openai/gpt-oss-20b` native `json_schema` / JSON mode fallback + `FakeLLMProvider`), post-escaping context budgeting, XML-escaped `<evidence>` prompt boundaries, 1-to-1 `{evidence_id, quote}` citation validation against PostgreSQL, pre-attempt/pre-fallback/commit race revalidation, atomic conversation/turn locking, conservative redaction (`SOURCE_DELETED_REDACTED`), and separated fake vs. external HTTP request accounting
   - Retrieval benchmark (`28` queries) + Grounded generation benchmark (`32` multi-turn/adversarial cases)
-- **Implemented in P2 (Pending Review):**
-  - Next.js 15 App Router + strict TypeScript + Tailwind CSS v4 frontend (`frontend/`) with OpenAPI-generated types (`frontend/lib/api/schema.d.ts`), TanStack Query, React Markdown (no `rehype-raw`, safe URL sanitization), native `<dialog>` confirmations, and accessible responsive layouts (`390px` / `768px` / `1440px`)
-  - Same-origin Next.js Route Handlers (`/api/v1/[...path]`, `/api/health`, `/api/demo`) preserving first-party `HttpOnly` cookies & `X-CSRF-Token` without SSRF or `localStorage` credential storage
-  - One-click session-isolated synthetic demo onboarding (`POST /api/demo`), PDF upload progress + lifecycle badges (`OCR_REQUIRED` clarity), conversation scope/pagination, explicit external-processing consent gate, retrieval-only search mode, compact diagnostics, and canonical Citation Evidence Drawer
-  - Production non-root `frontend/Dockerfile`, updated 4-service `docker-compose.yml`, Vitest/RTL unit tests (`9`), Playwright mocked UI E2E (`1`), and Playwright real 4-service Docker Compose E2E (`1`)
-- **Planned (P3 / Post-V1):**
-  - Free-first cloud deployment after review (`docs/DEPLOYMENT.md`), live Groq quality benchmark with free-tier key, and optional post-V1 OCR (`pytesseract`) / DOCX / Markdown ingestion
+- **Implemented in P2–P3 Hardening:**
+  - Next.js `16.5.1` (`found 0 vulnerabilities` across `571` packages) App Router + strict TypeScript + Tailwind CSS v4 frontend (`frontend/`) with OpenAPI-generated types (`frontend/lib/api/schema.d.ts`), TanStack Query, React Markdown (no `rehype-raw`, external image suppression), native `<dialog>` confirmations, and accessible responsive layouts (`390px` / `768px` / `1440px`)
+  - Hardened Same-Origin Next.js Route Handlers (`/api/v1/[...path]`, `/api/health`, `/api/demo`) preserving production `Secure` + `HttpOnly` cookies (never trusting `X-Forwarded-Proto`), streaming body caps (`413`), timeouts (`504`), `Cache-Control: no-store`, SHA-256 demo deduplication, concurrency coalescing, and optional BFF-to-backend `PROXY_SHARED_SECRET` + `PUBLIC_DEMO_ONLY_MODE` SHA-256 upload restriction
+  - One-click session-isolated synthetic demo onboarding (`POST /api/demo`), PDF upload progress + dynamic limit display (`session.max_upload_bytes`), lifecycle badges (`OCR_REQUIRED` clarity), explicit external-processing consent gate, retrieval-only search mode, compact diagnostics, and canonical Citation Evidence Drawer with immediate deletion invalidation
+  - Production non-root `frontend/Dockerfile`, configurable-port `Dockerfile`, `.env.production.example` & `frontend/.env.production.example`, Vitest/RTL tests (`21` tests across `7` files), Playwright mocked UI E2E (`1`), and expanded Playwright real-stack E2E (`1` verified in CI `49553271306`)
+- **Pending User Gates / Post-V1:**
+  - User `GROQ_API_KEY` configuration -> run 1-call `verify_groq_capability.py --execute` + `eval/run_generation_eval.py --mode live` (`<= 40` HTTP calls)
+  - User free-tier cloud setup approval (`Vercel Hobby` + `HF Docker Space`/`>=1 GB` host + `Neon` + `Qdrant Cloud` per [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md))
+  - Optional post-V1 OCR (`pytesseract`) and DOCX / Markdown ingestion
 
 ---
 

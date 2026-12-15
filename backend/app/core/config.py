@@ -138,6 +138,17 @@ class Settings(BaseSettings):
     max_chat_message_chars: int = Field(default=2000, ge=50, le=10000)
 
     demo_mode: bool = False
+    proxy_shared_secret: SecretStr | None = None
+    require_proxy_shared_secret: bool = False
+    public_demo_only_mode: bool = False
+    public_demo_allowed_sha256s: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: [
+            "f013a54b341b8f66f19eddf0124f938e2b5f47f8a7b3a09ad7634995eaae36ed",
+            "81d9398e752fdcf69da2102e293f2b69e4df3ab55ffeb23f01f9a53a54b6f39d",
+            "407a989c67b861dcbd7ddebade63eed871cd666843ae7d0f7aa4b9699b7d7632",
+            "a19a015636eb7738388e5473884152a33cfb3ee16c3a9f25d9e1039b818ce81d",
+        ]
+    )
 
     @property
     def effective_session_secret(self) -> str:
@@ -146,9 +157,9 @@ class Settings(BaseSettings):
             return self.session_secret.get_secret_value()
         return _PROCESS_DEV_SECRET
 
-    @field_validator("allowed_origins", mode="before")
+    @field_validator("allowed_origins", "public_demo_allowed_sha256s", mode="before")
     @classmethod
-    def _parse_allowed_origins(cls, value: object) -> list[str]:
+    def _parse_string_list(cls, value: object) -> list[str]:
         if isinstance(value, list):
             return [str(item).strip() for item in value if str(item).strip()]
         if isinstance(value, str):
@@ -158,10 +169,10 @@ class Settings(BaseSettings):
             if raw.startswith("["):
                 parsed = json.loads(raw)
                 if not isinstance(parsed, list):
-                    raise ValueError("ALLOWED_ORIGINS JSON value must be a list")
+                    raise ValueError("JSON list setting must decode to a list")
                 return [str(item).strip() for item in parsed if str(item).strip()]
-            return [origin.strip() for origin in raw.split(",") if origin.strip()]
-        raise ValueError("ALLOWED_ORIGINS must be a list or comma-separated string")
+            return [item.strip() for item in raw.split(",") if item.strip()]
+        raise ValueError("Setting must be a list or comma-separated string")
 
     @field_validator("database_url", mode="after")
     @classmethod
@@ -186,6 +197,22 @@ class Settings(BaseSettings):
                 raise ValueError("Wildcard '*' in ALLOWED_ORIGINS is disallowed in production")
             if not self.session_cookie_secure:
                 raise ValueError("SESSION_COOKIE_SECURE must be true in production")
+            if self.database_url.startswith("sqlite://"):
+                raise ValueError(
+                    "SQLite database_url is disallowed in production; configure PostgreSQL"
+                )
+        if self.require_proxy_shared_secret or self.proxy_shared_secret is not None:
+            proxy_secret = (
+                self.proxy_shared_secret.get_secret_value().strip()
+                if self.proxy_shared_secret is not None
+                else ""
+            )
+            if self.require_proxy_shared_secret and (
+                len(proxy_secret) < 24 or proxy_secret.lower() in _WEAK_SECRETS
+            ):
+                raise ValueError(
+                    "PROXY_SHARED_SECRET must be >= 24 non-default chars when required"
+                )
         return self
 
 
