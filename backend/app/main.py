@@ -25,6 +25,7 @@ from backend.app.ingestion.pdf_parser import ParsedPdfResult, parse_pdf_isolated
 from backend.app.providers.embeddings import EmbeddingProvider, build_embedding_provider
 from backend.app.providers.llm import LLMProvider, build_llm_provider
 from backend.app.rag.bm25 import SessionBM25Cache
+from backend.app.rag.chat_service import ConversationTurnGuard
 from backend.app.schemas.errors import ErrorResponse
 from backend.app.storage.database import build_db_engine, build_session_factory
 from backend.app.storage.outbox import process_vector_cleanup_outbox
@@ -217,6 +218,7 @@ def create_app(
     application.state.vector_store = resolved_vector_store
     application.state.llm_provider = resolved_llm_provider
     application.state.bm25_cache = bm25_cache
+    application.state.conversation_turn_guard = ConversationTurnGuard()
 
     allow_credentials = "*" not in resolved_settings.allowed_origins
     application.add_middleware(

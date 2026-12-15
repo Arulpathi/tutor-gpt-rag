@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from backend.app.providers.llm import LLMMessage
-from backend.app.rag.context_budget import BudgetedEvidenceItem
+from backend.app.rag.context_budget import BudgetedEvidenceItem, escape_untrusted_text
 
 SYSTEM_GROUNDING_PROMPT = (
     "You are TutorGPT, a strict citation-grounded document assistant.\n"
@@ -22,10 +22,9 @@ SYSTEM_GROUNDING_PROMPT = (
     "- status: 'answered' if the <evidence> blocks directly support answering the question, "
     "otherwise 'insufficient_evidence'.\n"
     "- When status is 'insufficient_evidence', segments MUST be an empty list []. Do NOT guess.\n"
-    "- When status is 'answered', each segment requires claim, evidence_ids, supporting_quotes.\n"
-    "- evidence_ids MUST only contain IDs from the provided <evidence id='E...'> blocks.\n"
-    "- supporting_quotes MUST contain exact verbatim substring quotes copied from the cited "
-    "<evidence> block."
+    "- When status is 'answered', each segment requires claim and citations.\n"
+    "- Each citation item requires an evidence_id (from <evidence id='E...'>) and a quote "
+    "(an exact verbatim substring from that specific <evidence> block)."
 )
 
 ANSWER_JSON_SCHEMA: dict[str, Any] = {
@@ -41,16 +40,20 @@ ANSWER_JSON_SCHEMA: dict[str, Any] = {
                 "type": "object",
                 "properties": {
                     "claim": {"type": "string"},
-                    "evidence_ids": {
+                    "citations": {
                         "type": "array",
-                        "items": {"type": "string"},
-                    },
-                    "supporting_quotes": {
-                        "type": "array",
-                        "items": {"type": "string"},
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "evidence_id": {"type": "string"},
+                                "quote": {"type": "string"},
+                            },
+                            "required": ["evidence_id", "quote"],
+                            "additionalProperties": False,
+                        },
                     },
                 },
-                "required": ["claim", "evidence_ids", "supporting_quotes"],
+                "required": ["claim", "citations"],
                 "additionalProperties": False,
             },
         },
@@ -60,11 +63,14 @@ ANSWER_JSON_SCHEMA: dict[str, Any] = {
 }
 
 
-def escape_untrusted_text(raw: str) -> str:
-    """Escape XML-like delimiters in untrusted text so evidence blocks cannot be closed early."""
-    return (
-        raw.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
-    )
+# Re-exported from context_budget for backward-compatible imports.
+__all__ = [
+    "ANSWER_JSON_SCHEMA",
+    "SYSTEM_GROUNDING_PROMPT",
+    "build_grounded_messages",
+    "build_json_repair_messages",
+    "escape_untrusted_text",
+]
 
 
 def build_grounded_messages(
@@ -127,8 +133,12 @@ def build_json_repair_messages(
                         "segments": [
                             {
                                 "claim": "string",
-                                "evidence_ids": ["E1"],
-                                "supporting_quotes": ["exact quote from evidence"],
+                                "citations": [
+                                    {
+                                        "evidence_id": "E1",
+                                        "quote": "exact quote from E1 evidence",
+                                    }
+                                ],
                             }
                         ],
                     }

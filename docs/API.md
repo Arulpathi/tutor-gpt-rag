@@ -44,7 +44,7 @@ All endpoints require an authenticated session and enforce strict ownership (`40
 - `POST /api/v1/documents` — Upload & isolate-parse digital PDF (`201 Created`, lifecycle `uploaded -> parsing -> parsed | failed`).
 - `POST /api/v1/documents/{document_id}/index` — Idempotent FastEmbed + Qdrant vector indexing (`200 OK`, `parsed -> indexing -> ready`).
 - `GET /api/v1/documents` / `GET /api/v1/documents/{document_id}` / `GET /api/v1/documents/{document_id}/chunks`
-- `DELETE /api/v1/documents/{document_id}` — Enqueues generation-unscoped Qdrant deletion, deletes document + chunks, **and redacts historical conversation citation excerpts for that document** (`200 OK`).
+- `DELETE /api/v1/documents/{document_id}` — Enqueues generation-unscoped Qdrant deletion, deletes document + chunks, **conservatively redacts entire affected assistant responses (`SOURCE_DELETED_REDACTED`) and excludes them from future LLM context** (`200 OK`).
 
 ---
 
@@ -94,8 +94,12 @@ Executes one multi-turn grounded Q&A turn. Requires `X-CSRF-Token` for cookie au
   "segments": [
     {
       "claim": "Reciprocal Rank Fusion uses smoothing constant k = 60.",
-      "evidence_ids": ["E1"],
-      "supporting_quotes": ["smoothing constant k = 60"]
+      "citations": [
+        {
+          "evidence_id": "E1",
+          "quote": "smoothing constant k = 60"
+        }
+      ]
     }
   ],
   "citations": [
@@ -119,6 +123,11 @@ Executes one multi-turn grounded Q&A turn. Requires `X-CSRF-Token` for cookie au
   "provider": "groq",
   "model": "openai/gpt-oss-20b",
   "outbound_attempts": 1,
+  "provider_invocations": 1,
+  "external_http_attempts": 1,
+  "fake_invocations": 0,
+  "retry_attempts": 0,
+  "repair_attempts": 0,
   "prompt_tokens": 520,
   "completion_tokens": 84,
   "total_tokens": 604,
@@ -127,4 +136,5 @@ Executes one multi-turn grounded Q&A turn. Requires `X-CSRF-Token` for cookie au
 }
 ```
 - **`answer_status` Values:** `"answered"`, `"insufficient_evidence"`, `"retrieval_only_fallback"`, or `"provider_error"`.
-- **Error Codes:** `401 UNAUTHORIZED`, `403 CSRF_VALIDATION_FAILED`, `404 CONVERSATION_NOT_FOUND` / `DOCUMENT_NOT_FOUND`, `409 NO_INDEXED_DOCUMENTS` / `DOCUMENT_NOT_READY` / `CONVERSATION_MESSAGE_LIMIT_REACHED`, `422 EXTERNAL_PROCESSING_CONSENT_REQUIRED` / `PROMPT_CONTEXT_EXCEEDED` / `CONVERSATION_QUOTA_EXCEEDED`, `429 RATE_LIMIT_EXCEEDED` / `LLM_PROVIDER_RATE_LIMITED`, `502 LLM_MODEL_UNAVAILABLE`, `503 SERVICE_BUSY` / `LLM_PROVIDER_UNAVAILABLE`, `504 LLM_PROVIDER_TIMEOUT`.
+- **Request Accounting Notes:** `external_http_attempts` (`outbound_attempts`) counts actual external HTTP provider calls only (`0` under `llm_provider="fake"`), separate from `provider_invocations`, `fake_invocations`, `retry_attempts`, and `repair_attempts`.
+- **Error Codes:** `401 UNAUTHORIZED`, `403 CSRF_VALIDATION_FAILED`, `404 CONVERSATION_NOT_FOUND` / `DOCUMENT_NOT_FOUND`, `409 NO_INDEXED_DOCUMENTS` / `DOCUMENT_NOT_READY` / `CONVERSATION_TURN_IN_PROGRESS` / `SOURCE_DELETED_DURING_GENERATION` / `CONVERSATION_MESSAGE_LIMIT_REACHED`, `422 EXTERNAL_PROCESSING_CONSENT_REQUIRED` / `PROMPT_CONTEXT_EXCEEDED` / `CONVERSATION_QUOTA_EXCEEDED`, `429 RATE_LIMIT_EXCEEDED` / `LLM_PROVIDER_RATE_LIMITED`, `502 LLM_MODEL_UNAVAILABLE`, `503 SERVICE_BUSY` / `LLM_PROVIDER_UNAVAILABLE`, `504 LLM_PROVIDER_TIMEOUT`.

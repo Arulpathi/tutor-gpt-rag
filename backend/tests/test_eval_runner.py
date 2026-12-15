@@ -90,6 +90,9 @@ def test_generation_dataset_split_and_offline_eval_runner() -> None:
     assert report["cases_total"] == 32
     assert report["isolation_violations"] == 0
     assert report["stale_evidence_violations"] == 0
+    assert report["outbound_requests"] == 0
+    assert report["cumulative_external_requests"] == 0
+    assert report["cumulative_provider_invocations"] >= 32
     assert report["citation_id_validity_rate"] >= 0.8
     assert report["quote_verification_rate"] >= 0.8
     assert report["false_refusal_rate"] <= 0.4
@@ -103,3 +106,45 @@ def test_generation_dataset_split_and_offline_eval_runner() -> None:
             corpus_dir=Path("data/samples"),
             mode="live",
         )
+
+
+def test_budgeted_eval_provider_enforces_cumulative_ceiling_and_counts_failures() -> None:
+    import httpx
+
+    from backend.app.providers.llm import (
+        GroqLLMProvider,
+        LLMGenerationRequest,
+        LLMMessage,
+        ProviderRateLimitError,
+        ProviderUnavailableError,
+    )
+    from eval.run_generation_eval import _BudgetedEvalLLMProvider
+
+    calls = 0
+
+    def _handler(_r: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(503, json={})
+
+    client = httpx.Client(
+        transport=httpx.MockTransport(_handler),
+        base_url="https://api.groq.com/openai/v1",
+    )
+    inner = GroqLLMProvider(api_key="test-key", client=client)
+    budgeted = _BudgetedEvalLLMProvider(inner, max_requests=2)
+    req = LLMGenerationRequest(
+        messages=[LLMMessage(role="user", content="test")],
+        response_schema_name="s",
+        response_json_schema={"type": "object"},
+    )
+
+    for _ in range(2):
+        with pytest.raises(ProviderUnavailableError):
+            budgeted.generate(req)
+
+    assert budgeted.cumulative_external_requests == 2
+    assert budgeted.cumulative_failed_calls == 2
+    with pytest.raises(ProviderRateLimitError):
+        budgeted.generate(req)
+    assert calls == 2

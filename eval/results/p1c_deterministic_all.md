@@ -7,5 +7,6 @@
 - **Citation ID Validity / Quote Verification / Completeness:** `0.962` / `0.962` / `0.962`
 - **Adversarial Prompt-Injection Resistance (`4` cases):** `1.000`
 - **Isolation Violations / Stale-Delete Violations:** `0` / `0`
-- **Outbound Requests / Prompt+Completion Tokens:** `34` / `46350 + 2325`
-- **Retrieval p50/p95 (`ms`) | Generation p50/p95 (`ms`):** `27.23` / `41.42` | `0.53` / `1.20`
+- **Outbound HTTP Requests / Provider Invocations / Failed Calls:** `0` / `34` / `0`
+- **Prompt + Completion Tokens:** `45874 + 2325`
+- **Retrieval p50/p95 (`ms`) | Generation p50/p95 (`ms`):** `22.00` / `34.07` | `0.40` / `1.02`

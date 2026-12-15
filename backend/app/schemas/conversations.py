@@ -125,12 +125,18 @@ class ChatRequest(BaseModel):
         return cleaned
 
 
+class EvidenceQuoteRef(BaseModel):
+    """Explicit 1-to-1 binding between a cited evidence ID and its verified quote."""
+
+    evidence_id: str
+    quote: str
+
+
 class ChatAnswerSegment(BaseModel):
-    """Individual answer claim linked to canonical verified citations."""
+    """Individual answer claim linked to explicit evidence-to-quote pairs."""
 
     claim: str
-    evidence_ids: list[str]
-    supporting_quotes: list[str]
+    citations: list[EvidenceQuoteRef]
 
 
 class ChatResponse(BaseModel):
@@ -154,6 +160,11 @@ class ChatResponse(BaseModel):
     provider: str
     model: str
     outbound_attempts: int
+    provider_invocations: int = 0
+    external_http_attempts: int = 0
+    fake_invocations: int = 0
+    retry_attempts: int = 0
+    repair_attempts: int = 0
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     total_tokens: int | None = None

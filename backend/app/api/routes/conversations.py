@@ -11,13 +11,19 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend.app.core.config import Settings
-from backend.app.core.errors import NotFoundError, ServiceBusyError, UnprocessableEntityError
+from backend.app.core.errors import (
+    NotFoundError,
+    ServiceBusyError,
+    UnauthorizedError,
+    UnprocessableEntityError,
+)
 from backend.app.core.rate_limit import SlidingWindowRateLimiter
-from backend.app.core.security import get_current_session
+from backend.app.core.security import ensure_utc, get_current_session
 from backend.app.providers.embeddings import EmbeddingProvider
 from backend.app.providers.llm import LLMProvider
 from backend.app.rag.bm25 import SessionBM25Cache
 from backend.app.rag.chat_service import (
+    ConversationTurnGuard,
     dump_uuid_list,
     execute_grounded_chat,
     parse_uuid_list,
@@ -97,8 +103,15 @@ def create_conversation(
     session: SessionRecord = Depends(get_current_session),
     db: Session = Depends(get_db),
 ) -> ConversationSummaryResponse:
-    """Create a session-owned conversation optionally scoped to owned documents."""
+    """Create a session-owned conversation atomically enforcing session conversation quotas."""
     settings: Settings = request.app.state.settings
+    session_row = db.scalar(
+        select(SessionRecord).where(SessionRecord.id == session.id).with_for_update()
+    )
+    now = utc_now()
+    if session_row is None or ensure_utc(session_row.expires_at) <= now:
+        raise UnauthorizedError("Session expired or invalid.")
+
     existing_count = int(
         db.scalar(
             select(func.count(ConversationRecord.id)).where(
@@ -126,7 +139,6 @@ def create_conversation(
         if len(owned_docs) != len(unique_doc_ids):
             raise NotFoundError("Document not found.", error_code="DOCUMENT_NOT_FOUND")
 
-    now = utc_now()
     conv = ConversationRecord(
         session_id=session.id,
         title=payload.title,
@@ -267,6 +279,9 @@ async def chat_with_documents(
     llm_provider: LLMProvider = request.app.state.llm_provider
     rate_limiter: SlidingWindowRateLimiter = request.app.state.rate_limiter
     semaphore: asyncio.Semaphore = request.app.state.llm_semaphore
+    conversation_guard: ConversationTurnGuard | None = getattr(
+        request.app.state, "conversation_turn_guard", None
+    )
 
     try:
         await asyncio.wait_for(semaphore.acquire(), timeout=0.05)
@@ -288,6 +303,7 @@ async def chat_with_documents(
                 bm25_cache=bm25_cache,
                 llm_provider=llm_provider,
                 rate_limiter=rate_limiter,
+                conversation_guard=conversation_guard,
             )
         )
     finally:

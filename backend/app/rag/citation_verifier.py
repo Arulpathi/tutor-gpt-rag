@@ -14,7 +14,11 @@ from sqlalchemy.orm import Session
 from backend.app.core.errors import UnauthorizedError
 from backend.app.core.security import ensure_utc
 from backend.app.rag.context_budget import BudgetedEvidenceItem
-from backend.app.schemas.conversations import ChatAnswerSegment, VerifiedCitation
+from backend.app.schemas.conversations import (
+    ChatAnswerSegment,
+    EvidenceQuoteRef,
+    VerifiedCitation,
+)
 from backend.app.storage.models import (
     DocumentChunkRecord,
     DocumentRecord,
@@ -23,10 +27,14 @@ from backend.app.storage.models import (
 )
 
 
+class _RawEvidenceQuote(BaseModel):
+    evidence_id: str = Field(..., min_length=2, max_length=16)
+    quote: str = Field(..., min_length=1, max_length=600)
+
+
 class _RawAnswerSegment(BaseModel):
     claim: str = Field(..., min_length=1, max_length=2000)
-    evidence_ids: list[str]
-    supporting_quotes: list[str]
+    citations: list[_RawEvidenceQuote] = Field(..., min_length=1, max_length=10)
 
 
 class _RawStructuredAnswer(BaseModel):
@@ -125,9 +133,9 @@ def verify_citations_and_evidence(
     referenced_ids: list[str] = []
     seen_ref_ids: set[str] = set()
 
-    # 1. Verify cited IDs exist inside supplied context and supporting quotes occur verbatim.
+    # 1. Verify each cited evidence ID exists and its paired quote occurs verbatim in THAT chunk.
     for seg in structured.segments:
-        if not seg.evidence_ids:
+        if not seg.citations:
             return CitationVerificationResult(
                 valid_schema=True,
                 citations_verified=False,
@@ -139,8 +147,8 @@ def verify_citations_and_evidence(
                 citations=[],
                 failure_reason="MISSING_SEGMENT_CITATIONS",
             )
-        for ev_id in seg.evidence_ids:
-            if ev_id not in evidence_by_id:
+        for cit in seg.citations:
+            if cit.evidence_id not in evidence_by_id:
                 return CitationVerificationResult(
                     valid_schema=True,
                     citations_verified=False,
@@ -152,43 +160,24 @@ def verify_citations_and_evidence(
                     citations=[],
                     failure_reason="UNKNOWN_EVIDENCE_ID",
                 )
-            if ev_id not in seen_ref_ids:
-                seen_ref_ids.add(ev_id)
-                referenced_ids.append(ev_id)
-
-        if not seg.supporting_quotes:
-            return CitationVerificationResult(
-                valid_schema=True,
-                citations_verified=False,
-                answer_status="insufficient_evidence",
-                answer_text=(
-                    "Model omitted supporting verbatim quotes; refusing unverified response."
-                ),
-                segments=[],
-                citations=[],
-                failure_reason="MISSING_SUPPORTING_QUOTES",
-            )
-
-        normalized_cited_texts = [
-            _normalize_for_quote_match(evidence_by_id[ev_id].text) for ev_id in seg.evidence_ids
-        ]
-        for quote in seg.supporting_quotes:
-            norm_quote = _normalize_for_quote_match(quote)
-            if len(norm_quote) < 4 or not any(
-                norm_quote in ev_text for ev_text in normalized_cited_texts
-            ):
+            ev_text_norm = _normalize_for_quote_match(evidence_by_id[cit.evidence_id].text)
+            quote_norm = _normalize_for_quote_match(cit.quote)
+            if len(quote_norm) < 4 or quote_norm not in ev_text_norm:
                 return CitationVerificationResult(
                     valid_schema=True,
                     citations_verified=False,
                     answer_status="insufficient_evidence",
                     answer_text=(
-                        "Supporting quote could not be verified in the retrieved evidence; "
-                        "refusing response."
+                        "Supporting quote could not be verified in its cited canonical evidence "
+                        "excerpt; refusing response."
                     ),
                     segments=[],
                     citations=[],
                     failure_reason="QUOTE_MISMATCH",
                 )
+            if cit.evidence_id not in seen_ref_ids:
+                seen_ref_ids.add(cit.evidence_id)
+                referenced_ids.append(cit.evidence_id)
 
     # 2. Authoritative PostgreSQL revalidation of every cited chunk's ownership & ready state.
     cited_chunk_ids = [evidence_by_id[ev_id].chunk_id for ev_id in referenced_ids]
@@ -222,9 +211,8 @@ def verify_citations_and_evidence(
     # 3. Construct verified segments & canonical PostgreSQL citations.
     quote_by_ev_id: dict[str, str] = {}
     for seg in structured.segments:
-        first_quote = seg.supporting_quotes[0].strip() if seg.supporting_quotes else ""
-        for ev_id in seg.evidence_ids:
-            quote_by_ev_id.setdefault(ev_id, first_quote)
+        for cit in seg.citations:
+            quote_by_ev_id.setdefault(cit.evidence_id, cit.quote.strip())
 
     verified_citations: list[VerifiedCitation] = []
     for ev_id in referenced_ids:
@@ -250,13 +238,16 @@ def verify_citations_and_evidence(
     verified_segments = [
         ChatAnswerSegment(
             claim=seg.claim.strip(),
-            evidence_ids=list(dict.fromkeys(seg.evidence_ids)),
-            supporting_quotes=[q.strip() for q in seg.supporting_quotes],
+            citations=[
+                EvidenceQuoteRef(evidence_id=cit.evidence_id, quote=cit.quote.strip())
+                for cit in seg.citations
+            ],
         )
         for seg in structured.segments
     ]
     answer_text = "\n\n".join(
-        f"{seg.claim} [{', '.join(seg.evidence_ids)}]" for seg in verified_segments
+        f"{seg.claim} [{', '.join(dict.fromkeys(c.evidence_id for c in seg.citations))}]"
+        for seg in verified_segments
     )
 
     return CitationVerificationResult(

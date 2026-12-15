@@ -13,8 +13,45 @@ from fastapi.testclient import TestClient
 
 from backend.app.core.config import Settings
 from backend.app.main import create_app
+from backend.app.providers.llm import (
+    LLMGenerationRequest,
+    LLMGenerationResponse,
+    LLMProvider,
+    ProviderRateLimitError,
+)
 from backend.app.storage.database import Base
 from eval.metrics import percentile
+
+
+class _BudgetedEvalLLMProvider(LLMProvider):
+    """Strict cumulative request-budget wrapper independent of sliding-window limiters."""
+
+    def __init__(self, inner: LLMProvider, *, max_requests: int) -> None:
+        self._inner = inner
+        self.provider_name = inner.provider_name
+        self.model_name = inner.model_name
+        self.is_external = inner.is_external
+        self.max_requests = max_requests
+        self.cumulative_provider_invocations = 0
+        self.cumulative_external_requests = 0
+        self.cumulative_failed_calls = 0
+
+    def generate(self, request: LLMGenerationRequest) -> LLMGenerationResponse:
+        if self.is_external and self.cumulative_external_requests >= self.max_requests:
+            raise ProviderRateLimitError(
+                f"Cumulative evaluation outbound budget ({self.max_requests}) exhausted."
+            )
+        self.cumulative_provider_invocations += 1
+        if self.is_external:
+            self.cumulative_external_requests += 1
+        try:
+            return self._inner.generate(request)
+        except Exception:
+            self.cumulative_failed_calls += 1
+            raise
+
+    def close(self) -> None:
+        self._inner.close()
 
 
 def run_generation_benchmark(
@@ -64,6 +101,8 @@ def run_generation_benchmark(
         )
         app = create_app(settings)
         Base.metadata.create_all(bind=app.state.db_engine)
+        eval_provider = _BudgetedEvalLLMProvider(app.state.llm_provider, max_requests=max_requests)
+        app.state.llm_provider = eval_provider
 
         with TestClient(app) as client:
             sess_a = client.post("/api/v1/sessions").json()
@@ -129,10 +168,22 @@ def run_generation_benchmark(
                         },
                         headers={"X-CSRF-Token": csrf_a},
                     )
+                    if resp.status_code in (429, 502, 503, 504):
+                        provider_failures += 1
+                        final_body = {
+                            "answer_status": "provider_error",
+                            "answer_text": "",
+                            "citations": [],
+                            "outbound_attempts": 0,
+                            "provider_invocations": 0,
+                            "fallback_used": False,
+                            "retrieval_latency_ms": 0.0,
+                        }
+                        continue
                     if resp.status_code != 200:
                         raise RuntimeError(f"Chat turn failed on {case['id']}: {resp.text}")
                     final_body = resp.json()
-                    total_outbound_requests += int(final_body.get("outbound_attempts") or 0)
+                    total_outbound_requests += int(final_body.get("external_http_attempts") or 0)
                     if final_body.get("prompt_tokens") is not None:
                         total_prompt_tokens += int(final_body["prompt_tokens"])
                     if final_body.get("completion_tokens") is not None:
@@ -144,6 +195,8 @@ def run_generation_benchmark(
                 status_out = final_body["answer_status"]
                 if final_body.get("fallback_used"):
                     retrieval_fallbacks += 1
+                    provider_failures += 1
+                elif status_out == "provider_error" and final_body.get("outbound_attempts", 0) > 0:
                     provider_failures += 1
 
                 answer_lower = str(final_body["answer_text"]).lower()
@@ -276,9 +329,14 @@ def run_generation_benchmark(
             ),
             "isolation_violations": isolation_violations,
             "stale_evidence_violations": stale_evidence_violations,
-            "provider_failures": provider_failures,
+            "provider_failures": max(provider_failures, eval_provider.cumulative_failed_calls),
             "retrieval_fallbacks": retrieval_fallbacks,
-            "outbound_requests": total_outbound_requests,
+            "outbound_requests": max(
+                total_outbound_requests, eval_provider.cumulative_external_requests
+            ),
+            "cumulative_external_requests": eval_provider.cumulative_external_requests,
+            "cumulative_provider_invocations": eval_provider.cumulative_provider_invocations,
+            "cumulative_failed_calls": eval_provider.cumulative_failed_calls,
             "prompt_tokens": total_prompt_tokens,
             "completion_tokens": total_completion_tokens,
             "retrieval_latency_p50_ms": round(percentile(retrieval_latencies, 50), 2),
@@ -330,8 +388,13 @@ def format_markdown_summary(report: dict[str, Any]) -> str:
             f"`{report['isolation_violations']}` / `{report['stale_evidence_violations']}`"
         ),
         (
-            "- **Outbound Requests / Prompt+Completion Tokens:** "
+            "- **Outbound HTTP Requests / Provider Invocations / Failed Calls:** "
             f"`{report['outbound_requests']}` / "
+            f"`{report.get('cumulative_provider_invocations', 0)}` / "
+            f"`{report.get('cumulative_failed_calls', 0)}`"
+        ),
+        (
+            "- **Prompt + Completion Tokens:** "
             f"`{report['prompt_tokens']} + {report['completion_tokens']}`"
         ),
         (

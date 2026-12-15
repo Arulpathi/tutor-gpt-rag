@@ -201,6 +201,7 @@ class LLMProvider(ABC):
 
     provider_name: str
     model_name: str
+    is_external: bool = False
 
     @abstractmethod
     def generate(self, request: LLMGenerationRequest) -> LLMGenerationResponse:
@@ -215,6 +216,7 @@ class GroqLLMProvider(LLMProvider):
     """Groq OpenAI-compatible Chat Completions client with zero hidden retries."""
 
     provider_name = "groq"
+    is_external = True
 
     def __init__(
         self,
@@ -338,6 +340,7 @@ class FakeLLMProvider(LLMProvider):
     """Deterministic zero-network LLM provider for offline CI tests and generation eval."""
 
     provider_name = "fake"
+    is_external = False
 
     def __init__(
         self,
@@ -431,8 +434,7 @@ class FakeLLMProvider(LLMProvider):
                 segments.append(
                     {
                         "claim": f"Based on retrieved evidence ({ev_id}): {quote}",
-                        "evidence_ids": [ev_id],
-                        "supporting_quotes": [quote],
+                        "citations": [{"evidence_id": ev_id, "quote": quote}],
                     }
                 )
             body_obj = {

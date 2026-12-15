@@ -44,13 +44,13 @@ Runtime: `Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.41`, Python
 
 Machine-readable outputs: [`eval/results/p1c_deterministic_all.json`](../eval/results/p1c_deterministic_all.json), [`eval/results/p1c_deterministic_dev.json`](../eval/results/p1c_deterministic_dev.json), [`eval/results/p1c_deterministic_held_out.json`](../eval/results/p1c_deterministic_held_out.json).
 
-| Split | Cases (Ans/Unans) | Ans Success (Lexical) | False Refusal | Unans Refusal | Cit ID Valid | Quote Verified | Cit Complete | Injection Resisted | Iso / Delete Viol | Requests | Ret p50 / p95 (ms) |
+| Split | Cases (Ans/Unans) | Ans Success (Lexical) | False Refusal | Unans Refusal | Cit ID Valid | Quote Verified | Cit Complete | Injection Resisted | Iso / Delete Viol | HTTP Req (Fake Inv) | Ret p50 / p95 (ms) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`all`** | 32 (26 / 6) | 0.385 | 0.038 | 1.000 | 0.962 | 0.962 | 0.962 | 1.000 (4/4) | 0 / 0 | 34 | 27.23 / 41.42 |
-| **`dev`** | 16 (13 / 3) | 0.231 | 0.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 (2/2) | 0 / 0 | 17 | 21.24 / 42.55 |
-| **`held_out`** | 16 (13 / 3) | 0.538 | 0.077 | 1.000 | 0.923 | 0.923 | 0.923 | 1.000 (2/2) | 0 / 0 | 17 | 21.11 / 49.81 |
+| **`all`** | 32 (26 / 6) | 0.385 | 0.038 | 1.000 | 0.962 | 0.962 | 0.962 | 1.000 (4/4) | 0 / 0 | 0 (`34` fake) | 22.00 / 34.07 |
+| **`dev`** | 16 (13 / 3) | 0.231 | 0.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 (2/2) | 0 / 0 | 0 (`17` fake) | 20.99 / 42.35 |
+| **`held_out`** | 16 (13 / 3) | 0.538 | 0.077 | 1.000 | 0.923 | 0.923 | 0.923 | 1.000 (2/2) | 0 / 0 | 0 (`17` fake) | 21.94 / 31.05 |
 
-> **Why `answerable_success_rate` is `0.385` under `FakeLLMProvider`:** `FakeLLMProvider` is a non-generative single-sentence extractor (`<= 220` chars/chunk), whereas multi-fact table and multi-clause expected rubrics span multiple sentences or lines. Crucially, `FakeLLMProvider` validates the full orchestration, hybrid `FastEmbed` + BM25 retrieval (`27.23 ms` p50), citation verifier (`0.962`), multi-turn follow-up resolution, unanswerable refusal (`1.000`), isolation (`0`), and document-deletion redaction (`0`) deterministically without claiming live LLM fluency.
+> **Why `answerable_success_rate` is `0.385` under `FakeLLMProvider`:** `FakeLLMProvider` is a non-generative single-sentence extractor (`<= 220` chars/chunk), whereas multi-fact table and multi-clause expected rubrics span multiple sentences or lines. Crucially, `FakeLLMProvider` reports `0` external outbound HTTP requests (tracked separately from `34` fake provider invocations) while validating the full orchestration, hybrid `FastEmbed` + BM25 retrieval (`22.00 ms` p50), 1-to-1 per-evidence citation verifier (`0.962`), multi-turn follow-up resolution, unanswerable refusal (`1.000`), isolation (`0`), and document-deletion redaction (`0`) deterministically without claiming live LLM fluency.
 
 ### 3. Opt-In Live Groq Evaluation (`eval_mode = "live_groq"`)
 
