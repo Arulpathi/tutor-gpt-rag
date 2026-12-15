@@ -364,7 +364,7 @@ def test_concurrent_duplicate_indexing_returns_conflict(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import time
+    import threading
 
     app = _build_index_app(tmp_path, max_concurrent_indexing=4)
     with TestClient(app) as client:
@@ -380,24 +380,33 @@ def test_concurrent_duplicate_indexing_returns_conflict(
         doc_id = up.json()["id"]
 
         orig_embed = app.state.embedding_provider.embed_passages
+        entered_embed = threading.Event()
+        allow_finish = threading.Event()
 
-        def _slow_embed(texts):
-            time.sleep(0.2)
+        def _coordinated_embed(texts):
+            entered_embed.set()
+            allow_finish.wait(timeout=5.0)
             return orig_embed(texts)
 
-        monkeypatch.setattr(app.state.embedding_provider, "embed_passages", _slow_embed)
+        monkeypatch.setattr(app.state.embedding_provider, "embed_passages", _coordinated_embed)
 
-        def _post_index() -> int:
-            with TestClient(app) as wc:
-                for ck, cv in cookies.items():
-                    wc.cookies.set(ck, cv)
+        def _post_index(wait_for_first: bool) -> int:
+            if wait_for_first:
+                assert entered_embed.wait(timeout=5.0)
+            wc = TestClient(app)
+            for ck, cv in cookies.items():
+                wc.cookies.set(ck, cv)
+            try:
                 return wc.post(
                     f"/api/v1/documents/{doc_id}/index",
                     headers={"X-CSRF-Token": csrf},
                 ).status_code
+            finally:
+                if wait_for_first:
+                    allow_finish.set()
 
         with ThreadPoolExecutor(max_workers=2) as pool:
-            f1 = pool.submit(_post_index)
-            f2 = pool.submit(_post_index)
+            f1 = pool.submit(_post_index, False)
+            f2 = pool.submit(_post_index, True)
             statuses = sorted([f1.result(), f2.result()])
         assert statuses == [200, 409]
