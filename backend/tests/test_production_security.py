@@ -1,16 +1,17 @@
 """Tests for production public backend hardening: proxy shared secret and demo-only upload gates."""
 
+import hashlib
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
 from backend.app.core.config import Settings
-from backend.app.ingestion.pdf_parser import ParsedPageText, ParsedPdfResult
+from backend.app.ingestion.pdf_parser import ExtractedPage, ParsedPdfResult
 from backend.app.main import create_app
 from backend.app.storage.database import Base
-from backend.app.storage.vector_store import InMemoryVectorStore
-from backend.tests.pdf_fixtures import build_text_pdf_bytes
+from backend.app.storage.vector_store import QdrantVectorStore
+from backend.tests.pdf_fixtures import make_digital_pdf_bytes
 
 
 def test_proxy_shared_secret_blocks_direct_api_access_but_allows_health(tmp_path: Path) -> None:
@@ -23,7 +24,10 @@ def test_proxy_shared_secret_blocks_direct_api_access_but_allows_health(tmp_path
         qdrant_mode="memory",
         proxy_shared_secret=SecretStr("top-secret-bff-token-1234567890"),
     )
-    app = create_app(settings=settings, vector_store=InMemoryVectorStore(dimensions=384))
+    app = create_app(
+        settings=settings,
+        vector_store=QdrantVectorStore(mode="memory", dimensions=384),
+    )
     Base.metadata.create_all(bind=app.state.db_engine)
 
     with TestClient(app) as client:
@@ -45,10 +49,8 @@ def test_proxy_shared_secret_blocks_direct_api_access_but_allows_health(tmp_path
 def test_public_demo_only_mode_blocks_arbitrary_uploads_but_allows_allowlisted_hashes(
     tmp_path: Path,
 ) -> None:
-    sample_pdf = build_text_pdf_bytes(["Allowed synthetic demo page one content for TutorGPT."])
-    other_pdf = build_text_pdf_bytes(["Arbitrary unapproved user PDF content."])
-
-    import hashlib
+    sample_pdf = make_digital_pdf_bytes(["Allowed synthetic demo page one content for TutorGPT."])
+    other_pdf = make_digital_pdf_bytes(["Arbitrary unapproved user PDF content."])
 
     allowed_sha = hashlib.sha256(sample_pdf).hexdigest()
     settings = Settings(
@@ -67,13 +69,13 @@ def test_public_demo_only_mode_blocks_arbitrary_uploads_but_allows_allowlisted_h
         return ParsedPdfResult(
             page_count=1,
             extracted_char_count=55,
-            pages=[ParsedPageText(page_number=1, text="Allowed synthetic demo content.")],
+            pages=[ExtractedPage(page_number=1, text="Allowed synthetic demo content.")],
         )
 
     app = create_app(
         settings=settings,
         pdf_parser=_fake_parser,
-        vector_store=InMemoryVectorStore(dimensions=384),
+        vector_store=QdrantVectorStore(mode="memory", dimensions=384),
     )
     Base.metadata.create_all(bind=app.state.db_engine)
 
