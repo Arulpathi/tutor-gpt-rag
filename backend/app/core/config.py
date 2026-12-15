@@ -143,10 +143,10 @@ class Settings(BaseSettings):
     public_demo_only_mode: bool = False
     public_demo_allowed_sha256s: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: [
-            "f013a54b341b8f66f19eddf0124f938e2b5f47f8a7b3a09ad7634995eaae36ed",
-            "81d9398e752fdcf69da2102e293f2b69e4df3ab55ffeb23f01f9a53a54b6f39d",
-            "407a989c67b861dcbd7ddebade63eed871cd666843ae7d0f7aa4b9699b7d7632",
-            "a19a015636eb7738388e5473884152a33cfb3ee16c3a9f25d9e1039b818ce81d",
+            "58c0a3ffd83bda82da76431d639d26bd983f508e5be4a0deb459ae88df4a9175",
+            "4f9b24807a1db7ab12e4ea48dd5e5f4445e0a81d51009c8a47882a2f5c44d3fb",
+            "e1b6ab1e1f36af3e78cf49017111f8367df89db31e0fb17b42ad77266eb668d2",
+            "3f37acdaef11cbfa1ff1c9f802342768b1915d5e0818bb6f74ba0218cb7630a6",
         ]
     )
 
