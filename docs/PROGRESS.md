@@ -1,6 +1,6 @@
 # Project Progress — TutorGPT (`tutor-gpt-rag`)
 
-**Current Phase:** P2 Starting (`feature/p2-professional-frontend` from merged `main`)  
+**Current Phase:** P2 Implemented (`feature/p2-professional-frontend`, Pending Review)  
 **Merged P0 PR #1 (`main`):** [`9f601d6`](https://github.com/Arulpathi/tutor-gpt-rag/commit/9f601d6f96b191edcdcc7dfc377ac76ee68973ec) ([CI Run `49356403916`](https://github.com/Arulpathi/tutor-gpt-rag/actions/runs/49356403916))  
 **Merged P1A PR #2 (`main`):** [`3a12cda`](https://github.com/Arulpathi/tutor-gpt-rag/commit/3a12cdaf13bbaa698b9eba67097d07eb9eb56a9f) ([CI Run `49474497995`](https://github.com/Arulpathi/tutor-gpt-rag/actions/runs/49474497995))  
 **Merged P1B PR #3 (`main`):** [`5825d16`](https://github.com/Arulpathi/tutor-gpt-rag/commit/5825d162c66de4238042cffc011dacf6bfeb0760) ([CI Run `49483991323`](https://github.com/Arulpathi/tutor-gpt-rag/actions/runs/49483991323))  
@@ -31,7 +31,20 @@
 
 ---
 
-## Next Milestone: P2 — Next.js TypeScript Frontend & Post-V1 Extensions
+## In Progress / Pending Review: P2 — Professional Frontend & Same-Origin Workspace (`feature/p2-professional-frontend`)
 
-- [ ] Same-origin Next.js App Router + TypeScript + Tailwind UI (document library, upload progress, multi-turn grounded Q&A, citation evidence drawer, and explicit external-processing consent banner).
-- [ ] Optional post-V1 OCR (`pytesseract`) / DOCX / Markdown ingestion and live cloud deployment verification.
+- [x] **Typed Next.js 15 Frontend (`frontend/`):** App Router, strict TypeScript (`schema.d.ts` generated from `frontend/openapi.json`), Tailwind CSS v4, light/dark color-scheme theme toggle (`<meta name="color-scheme">`), TanStack Query, Lucide icons, and accessible native `<dialog>` confirmation modals.
+- [x] **Same-Origin Proxy & Synthetic Demo Onboarding:** Allowlisted BFF routes (`/api/v1/[...path]`, `/api/health`, `/api/demo`) preserving first-party `HttpOnly` session cookies and memory-only `X-CSRF-Token` without `localStorage` credential storage or SSRF.
+- [x] **Document Intelligence Workspace UI:** Landing screen + 1-click session-isolated synthetic demo, drag-and-drop & file picker PDF upload (`XMLHttpRequest` transfer % + authoritative backend status badges + `OCR_REQUIRED` messaging), document scope filters, conversation pagination, explicit Groq opt-in consent dialog + retrieval-only search fallback, safe Markdown rendering (`react-markdown` without `rehype-raw`), compact diagnostics, clickable `[E#]` Citation Evidence Drawer, and responsive `390px`/`768px`/`1440px` layouts.
+- [x] **Packaging, Verification & Screenshots:** Multi-stage non-root `frontend/Dockerfile`, updated 4-service `docker-compose.yml` (`frontend` + `backend` + `postgres` + `qdrant`, including `appuser` writable HF/FastEmbed cache dirs), extended `.github/workflows/ci.yml`, `docs/DEPLOYMENT.md` free-first hosting evaluation, and live screenshots (`docs/screenshots/*.png`).
+  - Frontend `npm run typecheck`, `npm run lint`, `npm test` (`5` files / `9` tests), `npm run build` passed.
+  - Playwright mocked UI E2E (`e2e/mocked-workspace.spec.ts`) passed (`1` passed).
+  - Playwright real 4-service Docker Compose E2E (`e2e/real-stack.spec.ts` against `frontend` + `backend` + `FastEmbed` + `PostgreSQL 16` + `Qdrant v1.13.4`) passed (`1` passed in `22.1s`).
+
+---
+
+## Remaining Blockers / Next Milestone (P3)
+
+- [ ] Execute opt-in live `GROQ_API_KEY` quality evaluation (`eval/run_generation_eval.py --mode live`) once a free-tier Groq credential is configured (`Not Measured` in P1C–P2).
+- [ ] ChatGPT PR #5 review and approval before selecting/executing P3 cloud deployment (`docs/DEPLOYMENT.md`).
+- [ ] Optional post-V1 OCR (`pytesseract`) and DOCX/Markdown ingestion.

@@ -63,3 +63,12 @@
 
 - `backend/app/core/logging.py` emits structured JSON across app and Uvicorn loggers (`--no-access-log` in Docker) and applies `RedactingFilter` as defense-in-depth—**regex redaction is NOT a complete PII guarantee**; raw uploads, query strings, document chunks, and credentials are never passed to logger calls.
 - Server-side `request.state.request_id` correlates `422` and `500` error envelopes without leaking stack traces, raw exception strings, or database DSNs.
+
+---
+
+## 6. Frontend Proxy, XSS, Storage & Dependency Review (Implemented P2)
+
+- **SSRF & Open-Proxy Prevention:** `frontend/app/api/v1/[...path]/route.ts` resolves upstream base URL exclusively from server environment `BACKEND_INTERNAL_URL` (never client headers or query params) and enforces `isAllowedApiPath` (exact route structure + UUID segment checks, blocking `..` traversal).
+- **Browser Credential Hygiene:** Session auth uses backend `HttpOnly` `SameSite=Lax` cookies via same-origin proxy; `X-CSRF-Token` is held strictly in JS memory (`lib/api/client.ts`). Neither session tokens nor CSRF tokens are ever stored in `localStorage`/`sessionStorage` (only `tutorgpt-theme` for light/dark scheme override).
+- **XSS & Frame Defenses:** Model output and filenames render through React text escaping or `react-markdown` without `rehype-raw` (`dangerouslySetInnerHTML` is used only for the static `THEME_INIT_SCRIPT` constant in `layout.tsx`, never on user/document/model strings). `sanitizeMarkdownUrl` permits only `http:`, `https:`, `mailto:`, `#`, and `/`, blocking `javascript:` and `data:` URIs. `next.config.ts` sets `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin`, and `Content-Security-Policy: frame-ancestors 'none'`.
+- **NPM Dependency Audit Disclosure:** `npm audit --omit=dev --audit-level=critical` passes (`0` critical vulnerabilities). `next@15.5.29` includes a transitive bundled `postcss <=8.5.22` build-time advisory (1 high, 1 moderate) that would require a major-version jump (`next@16` breaking change) via `npm audit fix --force`; CI surfaces full `npm audit --omit=dev` output transparently and gates on critical vulnerabilities.

@@ -1,7 +1,8 @@
 # API Reference — TutorGPT (`tutor-gpt-rag`)
 
-**Implemented API Version:** `0.4.0` (P0 + P1A + P1B + P1C)  
-**Planned (Not Yet Implemented):** Next.js frontend (P2), optional OCR/DOCX ingestion.
+**Implemented Backend API Version:** `0.4.0` (P0–P1C)  
+**Frontend Same-Origin Proxy Layer:** Next.js 15 App Router (`frontend/app/api/**`, P2 Implemented)  
+**Planned (Post-V1):** Optional OCR / DOCX / Markdown ingestion.
 
 ---
 
@@ -138,3 +139,11 @@ Executes one multi-turn grounded Q&A turn. Requires `X-CSRF-Token` for cookie au
 - **`answer_status` Values:** `"answered"`, `"insufficient_evidence"`, `"retrieval_only_fallback"`, or `"provider_error"`.
 - **Request Accounting Notes:** `external_http_attempts` (`outbound_attempts`) counts actual external HTTP provider calls only (`0` under `llm_provider="fake"`), separate from `provider_invocations`, `fake_invocations`, `retry_attempts`, and `repair_attempts`.
 - **Error Codes:** `401 UNAUTHORIZED`, `403 CSRF_VALIDATION_FAILED`, `404 CONVERSATION_NOT_FOUND` / `DOCUMENT_NOT_FOUND`, `409 NO_INDEXED_DOCUMENTS` / `DOCUMENT_NOT_READY` / `CONVERSATION_TURN_IN_PROGRESS` / `SOURCE_DELETED_DURING_GENERATION` / `CONVERSATION_MESSAGE_LIMIT_REACHED`, `422 EXTERNAL_PROCESSING_CONSENT_REQUIRED` / `PROMPT_CONTEXT_EXCEEDED` / `CONVERSATION_QUOTA_EXCEEDED`, `429 RATE_LIMIT_EXCEEDED` / `LLM_PROVIDER_RATE_LIMITED`, `502 LLM_MODEL_UNAVAILABLE`, `503 SERVICE_BUSY` / `LLM_PROVIDER_UNAVAILABLE`, `504 LLM_PROVIDER_TIMEOUT`.
+
+---
+
+## 6. Frontend Same-Origin BFF Routes (`frontend/app/api/*`, P2)
+
+- **`GET /api/health`** — Proxies FastAPI `GET /ready` for full-stack readiness checks (`200 OK` / `503`).
+- **`/api/v1/[...path]` (`GET`, `POST`, `DELETE`)** — Same-origin reverse proxy strictly allowlisting documented FastAPI routes (`sessions*`, `documents*`, `retrieval/search`, `conversations*`, `chat`), forwarding cookies, `X-CSRF-Token`, multipart uploads, and `Set-Cookie` headers while blocking path traversal and SSRF.
+- **`POST /api/demo`** — Idempotent session-isolated onboarding endpoint that verifies/creates an anonymous session and uploads/indexes the `4` synthetic PDFs (`cs204_lecture_notes.pdf`, `cs204_syllabus.pdf`, `cs204_benchmark_guide.pdf`, `untrusted_injection_sample.pdf`) returning `DemoInitResponse` (`already_initialized`, `documents`, `sample_questions`, `session`).

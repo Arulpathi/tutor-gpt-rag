@@ -1,7 +1,8 @@
 # TutorGPT — Citation-Grounded AI Document Intelligence
 
-> **Current Status:** **P1C Implemented (Pending Review) — Multi-Turn Conversations, Grounded Groq/Fake LLM Synthesis & Deterministic Citation Verification**  
-> Next.js TypeScript frontend (**P2–P3**), optional post-V1 OCR (`pytesseract`) & DOCX/Markdown ingestion, and live deployment are **not yet implemented**. Real Groq live LLM evaluation was **not executed** in this environment because no `GROQ_API_KEY` is configured; deterministic offline generation evaluation and mocked Groq HTTP tests verify all pipeline contracts.
+> **Current Status:** **P2 Implemented (Pending Review) — Next.js 15 Workspace Frontend + FastAPI Modular Monolith (`0.4.0`) + Docker Compose 4-Service Stack**  
+> **Live Public URL:** *Not Yet Deployed* (P2 prepares [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for P3 review; no live cloud service or paid billing is enabled yet).  
+> **Live Groq Evaluation:** **Not Measured** (`GROQ_API_KEY` not configured in environment; offline deterministic generation eval, mocked Groq HTTP tests, and real Compose + FastEmbed + PostgreSQL 16 + Qdrant E2E verify the full stack).
 
 ---
 
@@ -22,31 +23,61 @@
 
 ---
 
-## Implemented (P0–P1C) vs. Planned (P2–P3)
+## Implemented (P0–P2) vs. Planned (P3 / Post-V1)
 
-- **Implemented in P0–P1C:**
+- **Implemented in P0–P1C (Merged to `main`):**
   - FastAPI modular monolith (`backend/app/main.py`, v`0.4.0`) with zero network calls or weight downloads at import time
   - Anonymous sessions (`POST/GET/DELETE /api/v1/sessions*`), HMAC-SHA256 tokens, `HttpOnly` + `SameSite=Lax` cookies, CSRF & `Origin` checks, periodic purge, and stale-job recovery
   - PostgreSQL 16 + Alembic (`0001`–`0003`) for `sessions`, `documents`, `document_chunks`, `vector_cleanup_outbox`, `conversations`, and `conversation_messages`
   - Isolated `pypdf` ingestion + deterministic `384`/`64`-token page-aware chunking
   - FastEmbed (`BAAI/bge-small-en-v1.5`, pinned HF revision) + Qdrant (`384d` cosine, generation-fenced outbox cleanup, model/version isolation) + Okapi BM25 + Hybrid RRF (`k=60`) via `POST /api/v1/retrieval/search`
-  - Modular `LLMProvider` (`GroqLLMProvider` with `openai/gpt-oss-20b` native `json_schema` / JSON mode fallback + `FakeLLMProvider`), conservative model-aware context budgeting (`3,000` evidence tokens, `6` history messages, `700` max output tokens), XML-escaped `<evidence>` prompt boundaries, deterministic ID/quote/PostgreSQL citation validation, explicit insufficient-evidence & retrieval-only fallback states, per-session & global outbound quotas (`zero` refunds), and multi-turn `POST/GET/DELETE /api/v1/conversations*` & `POST /api/v1/chat`
+  - Modular `LLMProvider` (`GroqLLMProvider` with `openai/gpt-oss-20b` native `json_schema` / JSON mode fallback + `FakeLLMProvider`), post-escaping context budgeting, XML-escaped `<evidence>` prompt boundaries, 1-to-1 `{evidence_id, quote}` citation validation against PostgreSQL, pre-attempt/pre-fallback/commit race revalidation, atomic conversation/turn locking, conservative redaction (`SOURCE_DELETED_REDACTED`), and separated fake vs. external HTTP request accounting
   - Retrieval benchmark (`28` queries) + Grounded generation benchmark (`32` multi-turn/adversarial cases)
-- **Planned (Not Yet Implemented):**
-  - **P2–P3:** Next.js App Router + TypeScript + Tailwind UI, optional post-V1 OCR / DOCX extensions, and free-tier cloud deployment
+- **Implemented in P2 (Pending Review):**
+  - Next.js 15 App Router + strict TypeScript + Tailwind CSS v4 frontend (`frontend/`) with OpenAPI-generated types (`frontend/lib/api/schema.d.ts`), TanStack Query, React Markdown (no `rehype-raw`, safe URL sanitization), native `<dialog>` confirmations, and accessible responsive layouts (`390px` / `768px` / `1440px`)
+  - Same-origin Next.js Route Handlers (`/api/v1/[...path]`, `/api/health`, `/api/demo`) preserving first-party `HttpOnly` cookies & `X-CSRF-Token` without SSRF or `localStorage` credential storage
+  - One-click session-isolated synthetic demo onboarding (`POST /api/demo`), PDF upload progress + lifecycle badges (`OCR_REQUIRED` clarity), conversation scope/pagination, explicit external-processing consent gate, retrieval-only search mode, compact diagnostics, and canonical Citation Evidence Drawer
+  - Production non-root `frontend/Dockerfile`, updated 4-service `docker-compose.yml`, Vitest/RTL unit tests (`9`), Playwright mocked UI E2E (`1`), and Playwright real 4-service Docker Compose E2E (`1`)
+- **Planned (P3 / Post-V1):**
+  - Free-first cloud deployment after review (`docs/DEPLOYMENT.md`), live Groq quality benchmark with free-tier key, and optional post-V1 OCR (`pytesseract`) / DOCX / Markdown ingestion
+
+---
+
+## Application Screenshots (Captured from Live 4-Service Docker Compose Stack)
+
+| Desktop Landing (`1440x900`) | Desktop Workspace & Evidence Drawer (`1440x900`) | Mobile Workspace (`390x844`) |
+| :---: | :---: | :---: |
+| ![Landing desktop](docs/screenshots/landing-desktop.png) | ![Workspace desktop](docs/screenshots/workspace-desktop.png) | ![Workspace mobile](docs/screenshots/workspace-mobile.png) |
 
 ---
 
 ## Local Setup & Commands
 
-### Docker Compose (Backend + PostgreSQL 16 + Qdrant)
+### Full-Stack Docker Compose (Frontend + Backend + PostgreSQL 16 + Qdrant)
 
 ```bash
 docker compose up --build
 ```
 
+- Web Workspace UI: `http://127.0.0.1:3000`
 - Backend API & OpenAPI docs: `http://127.0.0.1:8000/docs`
 - PostgreSQL: `127.0.0.1:5433` | Qdrant: `127.0.0.1:6333`
+- Note: Default local Compose runs `EMBEDDING_PROVIDER=fastembed` and `LLM_PROVIDER=fake` cleanly with zero external API keys; set `$env:GROQ_API_KEY` + `$env:LLM_PROVIDER="groq"` to test real Groq synthesis locally.
+
+### Frontend Checks (Windows PowerShell)
+
+```powershell
+cd frontend
+npm ci
+npm run typecheck
+npm run lint
+npm test
+npm run build
+npx playwright test e2e/mocked-workspace.spec.ts
+# With full 4-service Compose stack running at http://127.0.0.1:3000:
+# $env:RUN_REAL_E2E="1"; $env:PLAYWRIGHT_SKIP_WEBSERVER="1"; npx playwright test e2e/real-stack.spec.ts
+cd ..
+```
 
 ### Windows PowerShell Verification & Evaluation Commands
 
@@ -69,4 +100,4 @@ python -m eval.run_generation_eval --mode fake --embedding-provider fastembed --
 # python -m eval.run_generation_eval --mode live --embedding-provider fastembed --max-requests 40
 ```
 
-See [docs/API.md](docs/API.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SECURITY.md](docs/SECURITY.md), [docs/EVALUATION.md](docs/EVALUATION.md), [docs/INTERVIEW_GUIDE.md](docs/INTERVIEW_GUIDE.md), and [docs/PROGRESS.md](docs/PROGRESS.md).
+See [docs/API.md](docs/API.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SECURITY.md](docs/SECURITY.md), [docs/EVALUATION.md](docs/EVALUATION.md), [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), [docs/INTERVIEW_GUIDE.md](docs/INTERVIEW_GUIDE.md), and [docs/PROGRESS.md](docs/PROGRESS.md).

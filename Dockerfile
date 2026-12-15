@@ -2,11 +2,15 @@ FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1
+    PIP_NO_CACHE_DIR=1 \
+    HF_HOME=/app/.cache/hf \
+    FASTEMBED_CACHE_PATH=/app/.cache/fastembed \
+    EMBEDDING_CACHE_DIR=/app/.cache/fastembed
 
 WORKDIR /app
 
-RUN addgroup --system appgroup && adduser --system --ingroup appgroup appuser
+RUN addgroup --system appgroup && adduser --system --ingroup appgroup --home /home/appuser appuser \
+    && mkdir -p /home/appuser/.cache /app/.cache/hf /app/.cache/fastembed
 
 COPY requirements.txt pyproject.toml alembic.ini ./
 RUN python -m pip install --no-cache-dir --upgrade pip \
@@ -14,7 +18,7 @@ RUN python -m pip install --no-cache-dir --upgrade pip \
 
 COPY backend ./backend
 
-RUN chown -R appuser:appgroup /app
+RUN chown -R appuser:appgroup /app /home/appuser
 USER appuser
 
 EXPOSE 8000
