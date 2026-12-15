@@ -153,13 +153,13 @@ test.describe("Real Full-Stack E2E (Next.js + FastAPI + PostgreSQL + Qdrant)", (
       page.getByText(/This source document was deleted from the session/i),
     ).toBeVisible();
 
-    // Create & delete a conversation via sidebar dialog
+    // Create & delete a conversation via sidebar dialog (deleting active conversation closes its evidence drawer)
     await page.getByRole("button", { name: "New Chat", exact: true }).click();
     await page.getByRole("button", { name: /Delete conversation New Conversation/i }).first().click();
     await page.getByRole("button", { name: "Delete Conversation", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Source Evidence" })).toBeHidden({ timeout: 10_000 });
 
     // 10. Verify tablet (768px) & mobile (390px) viewports have zero horizontal overflow + Escape drawer close
-    await page.getByRole("button", { name: "Close evidence drawer" }).click();
     for (const vp of [
       { width: 768, height: 1024 },
       { width: 390, height: 844 },
