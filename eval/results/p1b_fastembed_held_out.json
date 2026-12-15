@@ -18,9 +18,9 @@
     "cpu_count": 8,
     "qdrant_mode": "memory"
   },
-  "cold_start_model_init_ms": 404.31,
-  "indexing_total_ms": 2128.04,
-  "indexing_throughput_chunks_per_sec": 5.17,
+  "cold_start_model_init_ms": 241.64,
+  "indexing_total_ms": 1663.0,
+  "indexing_throughput_chunks_per_sec": 6.61,
   "isolation_violations": 0,
   "modes": {
     "dense": {
@@ -36,8 +36,8 @@
       "precision_at_5": 0.2167,
       "mrr_at_5": 0.9583,
       "hit_rate_at_5": 1.0,
-      "latency_p50_ms": 16.73,
-      "latency_p95_ms": 19.64,
+      "latency_p50_ms": 19.57,
+      "latency_p95_ms": 22.24,
       "unanswerable_top1_mean_score": 0.5565,
       "per_query": [
         {
@@ -48,7 +48,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 0.5,
-          "latency_ms": 20.3
+          "latency_ms": 18.11
         },
         {
           "id": "ho-02",
@@ -58,7 +58,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 16.34
+          "latency_ms": 19.46
         },
         {
           "id": "ho-03",
@@ -68,7 +68,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 19.28
+          "latency_ms": 22.45
         },
         {
           "id": "ho-04",
@@ -78,7 +78,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 14.2
+          "latency_ms": 14.69
         },
         {
           "id": "ho-05",
@@ -88,7 +88,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 14.17
+          "latency_ms": 16.92
         },
         {
           "id": "ho-06",
@@ -98,7 +98,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 17.07
+          "latency_ms": 22.13
         },
         {
           "id": "ho-07",
@@ -108,7 +108,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 16.67
+          "latency_ms": 20.65
         },
         {
           "id": "ho-08",
@@ -118,7 +118,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 18.13
+          "latency_ms": 18.91
         },
         {
           "id": "ho-09",
@@ -128,7 +128,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 18.28
+          "latency_ms": 18.53
         },
         {
           "id": "ho-10",
@@ -138,7 +138,7 @@
           "relevant_count": 2,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 18.12
+          "latency_ms": 20.83
         },
         {
           "id": "ho-11",
@@ -148,7 +148,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 15.02
+          "latency_ms": 19.91
         },
         {
           "id": "ho-12",
@@ -158,7 +158,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 16.8
+          "latency_ms": 21.5
         },
         {
           "id": "ho-13",
@@ -166,7 +166,7 @@
           "category": "unanswerable",
           "answerable": false,
           "top1_score": 0.5354,
-          "latency_ms": 15.69
+          "latency_ms": 19.67
         },
         {
           "id": "ho-14",
@@ -174,7 +174,7 @@
           "category": "unanswerable",
           "answerable": false,
           "top1_score": 0.5777,
-          "latency_ms": 16.32
+          "latency_ms": 19.4
         }
       ]
     },
@@ -191,8 +191,8 @@
       "precision_at_5": 0.2167,
       "mrr_at_5": 0.9583,
       "hit_rate_at_5": 1.0,
-      "latency_p50_ms": 2.96,
-      "latency_p95_ms": 4.11,
+      "latency_p50_ms": 3.89,
+      "latency_p95_ms": 6.65,
       "unanswerable_top1_mean_score": 3.354,
       "per_query": [
         {
@@ -203,7 +203,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 5.46
+          "latency_ms": 9.55
         },
         {
           "id": "ho-02",
@@ -213,7 +213,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 2.33
+          "latency_ms": 5.05
         },
         {
           "id": "ho-03",
@@ -223,7 +223,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 3.22
+          "latency_ms": 4.1
         },
         {
           "id": "ho-04",
@@ -233,7 +233,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 3.07
+          "latency_ms": 3.96
         },
         {
           "id": "ho-05",
@@ -243,7 +243,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 3.07
+          "latency_ms": 4.31
         },
         {
           "id": "ho-06",
@@ -253,7 +253,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 2.93
+          "latency_ms": 5.09
         },
         {
           "id": "ho-07",
@@ -263,7 +263,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 2.99
+          "latency_ms": 3.89
         },
         {
           "id": "ho-08",
@@ -273,7 +273,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 3.32
+          "latency_ms": 3.69
         },
         {
           "id": "ho-09",
@@ -283,7 +283,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 3.39
+          "latency_ms": 3.51
         },
         {
           "id": "ho-10",
@@ -293,7 +293,7 @@
           "relevant_count": 2,
           "recall_at_5": 1.0,
           "mrr_at_5": 0.5,
-          "latency_ms": 2.26
+          "latency_ms": 3.89
         },
         {
           "id": "ho-11",
@@ -303,7 +303,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 2.02
+          "latency_ms": 2.7
         },
         {
           "id": "ho-12",
@@ -313,7 +313,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 1.96
+          "latency_ms": 2.73
         },
         {
           "id": "ho-13",
@@ -321,7 +321,7 @@
           "category": "unanswerable",
           "answerable": false,
           "top1_score": 3.4038,
-          "latency_ms": 1.94
+          "latency_ms": 2.52
         },
         {
           "id": "ho-14",
@@ -329,7 +329,7 @@
           "category": "unanswerable",
           "answerable": false,
           "top1_score": 3.3043,
-          "latency_ms": 2.39
+          "latency_ms": 3.7
         }
       ]
     },
@@ -346,8 +346,8 @@
       "precision_at_5": 0.2167,
       "mrr_at_5": 1.0,
       "hit_rate_at_5": 1.0,
-      "latency_p50_ms": 19.48,
-      "latency_p95_ms": 23.99,
+      "latency_p50_ms": 20.29,
+      "latency_p95_ms": 24.04,
       "unanswerable_top1_mean_score": 0.0322,
       "per_query": [
         {
@@ -358,7 +358,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 15.5
+          "latency_ms": 18.26
         },
         {
           "id": "ho-02",
@@ -368,7 +368,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 20.08
+          "latency_ms": 17.8
         },
         {
           "id": "ho-03",
@@ -378,7 +378,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 26.17
+          "latency_ms": 25.26
         },
         {
           "id": "ho-04",
@@ -388,7 +388,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 19.62
+          "latency_ms": 20.4
         },
         {
           "id": "ho-05",
@@ -398,7 +398,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 19.34
+          "latency_ms": 21.49
         },
         {
           "id": "ho-06",
@@ -408,7 +408,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 22.82
+          "latency_ms": 23.39
         },
         {
           "id": "ho-07",
@@ -418,7 +418,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 18.01
+          "latency_ms": 22.29
         },
         {
           "id": "ho-08",
@@ -428,7 +428,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 16.02
+          "latency_ms": 21.1
         },
         {
           "id": "ho-09",
@@ -438,7 +438,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 17.73
+          "latency_ms": 19.75
         },
         {
           "id": "ho-10",
@@ -448,7 +448,7 @@
           "relevant_count": 2,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 19.25
+          "latency_ms": 20.98
         },
         {
           "id": "ho-11",
@@ -458,7 +458,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 15.26
+          "latency_ms": 16.74
         },
         {
           "id": "ho-12",
@@ -468,7 +468,7 @@
           "relevant_count": 1,
           "recall_at_5": 1.0,
           "mrr_at_5": 1.0,
-          "latency_ms": 21.18
+          "latency_ms": 17.57
         },
         {
           "id": "ho-13",
@@ -476,7 +476,7 @@
           "category": "unanswerable",
           "answerable": false,
           "top1_score": 0.0325,
-          "latency_ms": 19.95
+          "latency_ms": 18.84
         },
         {
           "id": "ho-14",
@@ -484,7 +484,7 @@
           "category": "unanswerable",
           "answerable": false,
           "top1_score": 0.0318,
-          "latency_ms": 21.37
+          "latency_ms": 20.17
         }
       ]
     }
