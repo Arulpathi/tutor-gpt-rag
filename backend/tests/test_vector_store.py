@@ -207,3 +207,48 @@ def test_search_wraps_transport_errors_as_dependency_unavailable() -> None:
             allowed_document_ids=[uuid4()],
             limit=5,
         )
+
+
+def test_pgvector_store_validates_dialect_and_vector_invariants(tmp_path) -> None:
+    from backend.app.core.config import Settings
+    from backend.app.storage.database import build_db_engine
+    from backend.app.storage.pgvector_store import PgVectorStore
+    from backend.app.storage.vector_store import VectorStore, build_vector_store
+
+    sqlite_engine = build_db_engine(
+        Settings(app_env="test", database_url=f"sqlite:///{(tmp_path / 'bad.db').as_posix()}")
+    )
+    pg_store = PgVectorStore(db_engine=sqlite_engine, dimensions=384)
+    assert isinstance(pg_store, VectorStore)
+
+    with pytest.raises(ConfigurationError):
+        pg_store.ensure_collection_ready()
+
+    with pytest.raises(ConfigurationError):
+        pg_store.upsert_document_chunks(
+            [VectorChunkPoint(uuid4(), uuid4(), uuid4(), 1, 0, [1.0, 0.0])],
+            embedding_model="BAAI/bge-small-en-v1.5",
+            embedding_version="v1",
+        )
+
+    bad_vec = _unit_vec(0)
+    bad_vec[1] = float("nan")
+    with pytest.raises(ConfigurationError):
+        pg_store.search(
+            query_vector=bad_vec,
+            session_id=uuid4(),
+            allowed_document_ids=[uuid4()],
+            limit=5,
+        )
+
+    # Factory dispatches cleanly without opening connections on creation
+    built = build_vector_store(
+        Settings(
+            app_env="test",
+            vector_store_provider="pgvector",
+            database_url="postgresql+psycopg://u:p@127.0.0.1:5432/unused",
+        )
+    )
+    assert isinstance(built, PgVectorStore)
+    built.close()
+    sqlite_engine.dispose()

@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16-alpine
+        image: pgvector/pgvector:pg16
         env:
           POSTGRES_USER: tutorgpt
           POSTGRES_PASSWORD: tutorgpt_ci_password
@@ -150,7 +150,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16-alpine
+        image: pgvector/pgvector:pg16
         env:
           POSTGRES_USER: tutorgpt
           POSTGRES_PASSWORD: tutorgpt_ci_password
@@ -229,3 +229,117 @@ jobs:
             sleep 1
           done
           npx playwright test e2e/real-stack.spec.ts
+
+  pgvector-prod-smoke:
+    name: pgvector Integration & Production Smoke (PostgreSQL 16 + pgvector)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: tutorgpt
+          POSTGRES_PASSWORD: tutorgpt_ci_password
+          POSTGRES_DB: tutorgpt_pgvec
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install backend & frontend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+          cd frontend && npm ci
+
+      - name: Run pgvector integration & FastEmbed retrieval equivalence tests
+        env:
+          TEST_POSTGRES_URL: postgresql+psycopg://tutorgpt:tutorgpt_ci_password@127.0.0.1:5432/tutorgpt_pgvec
+        run: |
+          pytest -v backend/tests/test_pgvector_integration.py
+          python -m eval.run_retrieval_eval --vector-store pgvector --database-url "$TEST_POSTGRES_URL" --provider fastembed --split all
+
+      - name: Production-mode pgvector full-stack smoke (Next.js + FastAPI + PG16 pgvector)
+        env:
+          APP_ENV: production
+          VECTOR_STORE_PROVIDER: pgvector
+          DATABASE_URL: postgresql+psycopg://tutorgpt:tutorgpt_ci_password@127.0.0.1:5432/tutorgpt_pgvec
+          READINESS_CHECK_DB: "true"
+          READINESS_CHECK_QDRANT: "false"
+          EMBEDDING_PROVIDER: fake
+          LLM_PROVIDER: fake
+          SESSION_SECRET: ci-pgvector-prod-session-secret-minimum-32-chars-ok
+          PROXY_SHARED_SECRET: ci-pgvector-prod-proxy-secret-min-24-chars
+          REQUIRE_PROXY_SHARED_SECRET: "true"
+          SESSION_COOKIE_SECURE: "true"
+          ALLOWED_ORIGINS: '["http://127.0.0.1:3000"]'
+          PUBLIC_DEMO_ONLY_MODE: "true"
+          BACKEND_INTERNAL_URL: http://127.0.0.1:8000
+          BACKEND_PROXY_SECRET: ci-pgvector-prod-proxy-secret-min-24-chars
+          HF_SPACE_TOKEN: hf_ci_simulated_private_space_token
+          ALLOW_INSECURE_LOCAL_COOKIES: "true"
+          DEMO_CORPUS_DIR: ${{ github.workspace }}/data/samples
+        run: |
+          alembic upgrade head
+          uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --no-access-log &
+          BACKEND_PID=$!
+          cd frontend
+          npm run build
+          npm run start -- -p 3000 -H 127.0.0.1 &
+          FRONTEND_PID=$!
+          trap "kill $BACKEND_PID $FRONTEND_PID || true" EXIT
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:3000/api/health; then
+              echo ""
+              break
+            fi
+            sleep 1
+          done
+          cd ..
+          python - << 'EOF'
+          import httpx
+
+          r = httpx.get("http://127.0.0.1:8000/ready")
+          assert r.status_code == 200, r.text
+          assert r.json()["checks"]["pgvector"]["status"] == "ok"
+          assert httpx.post("http://127.0.0.1:8000/api/v1/sessions").status_code == 403
+
+          c = httpx.Client(base_url="http://127.0.0.1:3000", timeout=30.0)
+          demo = c.post("/api/demo", headers={"Origin": "http://127.0.0.1:3000"})
+          assert demo.status_code == 200, demo.text
+          body = demo.json()
+          assert len(body["documents"]) == 4
+          csrf = body["session"]["csrf_token"]
+
+          srch = c.post(
+              "/api/v1/retrieval/search",
+              json={"query": "smoothing constant k", "retrieval_mode": "hybrid", "top_k": 3},
+              headers={"X-CSRF-Token": csrf, "Origin": "http://127.0.0.1:3000"},
+          )
+          assert srch.status_code == 200, srch.text
+          assert len(srch.json()["results"]) >= 1
+
+          del_res = c.delete(
+              "/api/v1/sessions/current",
+              headers={"X-CSRF-Token": csrf, "Origin": "http://127.0.0.1:3000"},
+          )
+          assert del_res.status_code == 200, del_res.text
+          EOF

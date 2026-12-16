@@ -45,7 +45,7 @@ from backend.app.schemas.documents import (
 from backend.app.storage.database import get_db
 from backend.app.storage.models import DocumentChunkRecord, DocumentRecord, SessionRecord, utc_now
 from backend.app.storage.outbox import enqueue_vector_cleanup, process_vector_cleanup_outbox
-from backend.app.storage.vector_store import QdrantVectorStore, VectorChunkPoint
+from backend.app.storage.vector_store import VectorChunkPoint, VectorStore
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/documents", tags=["documents"])
@@ -156,7 +156,7 @@ def _reserve_document_slot(
                     db,
                     session_id=session_id,
                     document_id=existing.id,
-                    collection_name=settings.qdrant_collection,
+                    collection_name=settings.vector_collection_name,
                     reason="failed_indexing",
                 )
             db.delete(existing)
@@ -166,7 +166,7 @@ def _reserve_document_slot(
             db,
             session_id=session_id,
             max_failed_records=settings.max_failed_documents_per_session,
-            collection_name=settings.qdrant_collection,
+            collection_name=settings.vector_collection_name,
         )
 
         quota_row = db.execute(
@@ -443,7 +443,7 @@ def _embed_and_upsert_sync(
     session_factory: sessionmaker[Session],
     cancel_event: threading.Event,
     embedding_provider: EmbeddingProvider,
-    vector_store: QdrantVectorStore,
+    vector_store: VectorStore,
     batch_size: int,
 ) -> int:
     def _cancelled() -> bool:
@@ -761,7 +761,7 @@ async def index_document(
     settings: Settings = request.app.state.settings
     session_factory: sessionmaker[Session] = request.app.state.db_session_factory
     embedding_provider: EmbeddingProvider = request.app.state.embedding_provider
-    vector_store: QdrantVectorStore = request.app.state.vector_store
+    vector_store: VectorStore = request.app.state.vector_store
     bm25_cache: SessionBM25Cache = request.app.state.bm25_cache
     semaphore: asyncio.Semaphore = request.app.state.indexing_semaphore
 
@@ -826,7 +826,7 @@ async def index_document(
                 expected_count=len(chunks),
                 embedding_model=embedding_provider.model_name,
                 embedding_version=embedding_provider.model_version,
-                collection_name=settings.qdrant_collection,
+                collection_name=settings.vector_collection_name,
                 bm25_cache=bm25_cache,
             )
         )
@@ -846,7 +846,7 @@ async def index_document(
                     failure_stage="indexing",
                     error_code=exc.error_code,
                     error_message=exc.message,
-                    collection_name=settings.qdrant_collection,
+                    collection_name=settings.vector_collection_name,
                     expected_generation=indexing_generation,
                 )
             )
@@ -868,7 +868,7 @@ async def index_document(
                             failure_stage="indexing",
                             error_code="INDEXING_CANCELLED",
                             error_message="Document indexing was cancelled.",
-                            collection_name=settings.qdrant_collection,
+                            collection_name=settings.vector_collection_name,
                             expected_generation=indexing_generation,
                         )
                     )
@@ -889,7 +889,7 @@ async def index_document(
                     failure_stage="indexing",
                     error_code="INDEXING_FAILED",
                     error_message="Document indexing failed.",
-                    collection_name=settings.qdrant_collection,
+                    collection_name=settings.vector_collection_name,
                     expected_generation=indexing_generation,
                 )
             )
@@ -1011,7 +1011,7 @@ def delete_document(
         db,
         session_id=session.id,
         document_id=doc_id,
-        collection_name=settings.qdrant_collection,
+        collection_name=settings.vector_collection_name,
         reason="document_delete",
     )
     scrub_deleted_document_from_conversations(
@@ -1027,6 +1027,6 @@ def delete_document(
     bm25_cache.invalidate_session(session.id)
 
     session_factory: sessionmaker[Session] = request.app.state.db_session_factory
-    vector_store: QdrantVectorStore = request.app.state.vector_store
+    vector_store: VectorStore = request.app.state.vector_store
     process_vector_cleanup_outbox(session_factory, vector_store)
     return DocumentDeleteResponse(status="deleted", document_id=doc_id)

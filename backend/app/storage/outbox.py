@@ -8,7 +8,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend.app.storage.models import VectorCleanupOutbox, utc_now
-from backend.app.storage.vector_store import QdrantVectorStore
+from backend.app.storage.vector_store import VectorStore
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +39,7 @@ def enqueue_vector_cleanup(
 
 def process_vector_cleanup_outbox(
     session_factory: sessionmaker[Session],
-    vector_store: QdrantVectorStore,
+    vector_store: VectorStore,
     *,
     limit: int = 50,
     ignore_backoff: bool = False,

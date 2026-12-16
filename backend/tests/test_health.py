@@ -184,3 +184,48 @@ async def test_qdrant_readiness_checks_collections_with_api_key(
     assert captured["url"] == "https://cluster.example.cloud.qdrant.io:6333/collections"
     assert captured["headers"] == {"api-key": "secret-qdrant-key"}
     assert status_result == "unavailable"
+
+
+def test_pgvector_readiness_reporting_and_fail_closed(tmp_path: Path) -> None:
+    from pydantic import SecretStr
+
+    db_path = tmp_path / "pgvec_ready.db"
+    test_settings = Settings(
+        app_env="test",
+        vector_store_provider="qdrant",
+        database_url=f"sqlite:///{db_path.as_posix()}",
+    )
+    assert test_settings.vector_store_provider == "qdrant"
+
+    prod_settings = Settings(
+        app_env="production",
+        vector_store_provider="pgvector",
+        session_secret=SecretStr("a_very_strong_random_session_secret_value_123456"),
+        proxy_shared_secret=SecretStr("a_very_strong_proxy_shared_secret_value_123"),
+        database_url="postgresql+psycopg://u:p@localhost/db",
+        readiness_check_db=True,
+        allowed_origins="https://tutorgpt.example.com",
+        session_cookie_secure=True,
+    )
+    app_ok = create_app(
+        prod_settings,
+        db_probe=lambda _s, _e: "ok",
+        pgvector_probe=lambda _s, _e: "ok",
+    )
+    resp_ok = TestClient(app_ok).get("/ready")
+    assert resp_ok.status_code == 200
+    assert resp_ok.json()["checks"] == {
+        "config": {"status": "ok"},
+        "database": {"status": "ok"},
+        "pgvector": {"status": "ok"},
+    }
+
+    app_bad = create_app(
+        prod_settings,
+        db_probe=lambda _s, _e: "ok",
+        pgvector_probe=lambda _s, _e: "unavailable",
+    )
+    resp_bad = TestClient(app_bad).get("/ready")
+    assert resp_bad.status_code == 503
+    assert resp_bad.json()["status"] == "not_ready"
+    assert resp_bad.json()["checks"]["pgvector"] == {"status": "unavailable"}

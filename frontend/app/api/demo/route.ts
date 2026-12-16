@@ -109,6 +109,7 @@ async function runDemoCorpusInitialization(options: {
   const listRes = await fetch(`${backendBase}/api/v1/documents`, {
     method: "GET",
     headers: backendServiceHeaders({ cookie: cookieHeader, origin, "sec-fetch-site": "same-origin" }),
+    redirect: "manual",
     cache: "no-store",
     signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
   });
@@ -156,6 +157,7 @@ async function runDemoCorpusInitialization(options: {
           "sec-fetch-site": "same-origin",
         }),
         body: formData,
+        redirect: "manual",
         cache: "no-store",
         signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
       });
@@ -179,6 +181,7 @@ async function runDemoCorpusInitialization(options: {
           origin,
           "sec-fetch-site": "same-origin",
         }),
+        redirect: "manual",
         cache: "no-store",
         signal: AbortSignal.timeout(INDEX_TIMEOUT_MS),
       });
@@ -196,12 +199,14 @@ async function runDemoCorpusInitialization(options: {
     fetch(`${backendBase}/api/v1/documents`, {
       method: "GET",
       headers: backendServiceHeaders({ cookie: cookieHeader, origin, "sec-fetch-site": "same-origin" }),
+      redirect: "manual",
       cache: "no-store",
       signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     }),
     fetch(`${backendBase}/api/v1/sessions/current`, {
       method: "GET",
       headers: backendServiceHeaders({ cookie: cookieHeader, origin, "sec-fetch-site": "same-origin" }),
+      redirect: "manual",
       cache: "no-store",
       signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     }),
@@ -253,6 +258,7 @@ export async function POST(request: NextRequest) {
       const meRes = await fetch(`${backendBase}/api/v1/sessions/current`, {
         method: "GET",
         headers: backendServiceHeaders({ cookie: cookieHeader, origin, "sec-fetch-site": "same-origin" }),
+        redirect: "manual",
         cache: "no-store",
         signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
       });
@@ -293,6 +299,7 @@ export async function POST(request: NextRequest) {
       const sessRes = await fetch(`${backendBase}/api/v1/sessions`, {
         method: "POST",
         headers: backendServiceHeaders({ origin, "sec-fetch-site": "same-origin" }),
+        redirect: "manual",
         cache: "no-store",
         signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
       });

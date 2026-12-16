@@ -81,13 +81,22 @@ class Settings(BaseSettings):
     db_connect_timeout_seconds: int = Field(default=3, ge=1, le=30)
     readiness_check_db: bool = False
 
-    # Vector store configuration (P1B)
+    # Vector store configuration (qdrant for local/Compose, pgvector for cardless Neon production)
+    vector_store_provider: Literal["qdrant", "pgvector"] = "qdrant"
+    pgvector_timeout_seconds: float = Field(default=5.0, gt=0.1, le=60.0)
     qdrant_mode: Literal["remote", "memory"] = "remote"
     qdrant_url: str = Field(default="http://localhost:6333", min_length=1)
     qdrant_api_key: SecretStr | None = None
     qdrant_collection: str = Field(default="tutorgpt_chunks", min_length=1)
     qdrant_timeout_seconds: float = Field(default=5.0, gt=0.1, le=60.0)
     readiness_check_qdrant: bool = False
+
+    @property
+    def vector_collection_name(self) -> str:
+        """Logical index namespace stored in cleanup outbox records."""
+        if self.vector_store_provider == "pgvector":
+            return "pgvector:chunk_embeddings"
+        return self.qdrant_collection
 
     # Embedding & retrieval configuration (P1B; never downloaded or called on import)
     embedding_provider: Literal["fastembed", "fake"] = "fastembed"
@@ -183,6 +192,8 @@ class Settings(BaseSettings):
     def _validate_invariants(self) -> "Settings":
         if self.chunk_overlap_tokens >= self.chunk_target_tokens:
             raise ValueError("CHUNK_OVERLAP_TOKENS must be smaller than CHUNK_TARGET_TOKENS")
+        if self.vector_store_provider == "pgvector" and self.database_url.startswith("sqlite://"):
+            raise ValueError("VECTOR_STORE_PROVIDER=pgvector requires a PostgreSQL database_url")
         if self.app_env == "production":
             secret_value = (
                 self.session_secret.get_secret_value().strip()
@@ -203,16 +214,21 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "SQLite database_url is disallowed in production; configure PostgreSQL"
                 )
-            if self.qdrant_mode != "remote" or not (
-                self.qdrant_api_key and self.qdrant_api_key.get_secret_value().strip()
-            ):
-                raise ValueError(
-                    "QDRANT_MODE=remote and non-empty QDRANT_API_KEY are required in production"
-                )
-            if not self.readiness_check_db or not self.readiness_check_qdrant:
-                raise ValueError(
-                    "READINESS_CHECK_DB and READINESS_CHECK_QDRANT must be true in production"
-                )
+            if not self.readiness_check_db:
+                raise ValueError("READINESS_CHECK_DB must be true in production")
+            if self.vector_store_provider == "qdrant":
+                if self.qdrant_mode != "remote" or not (
+                    self.qdrant_api_key and self.qdrant_api_key.get_secret_value().strip()
+                ):
+                    raise ValueError(
+                        "QDRANT_MODE=remote and non-empty QDRANT_API_KEY are required when "
+                        "VECTOR_STORE_PROVIDER=qdrant in production"
+                    )
+                if not self.readiness_check_qdrant:
+                    raise ValueError(
+                        "READINESS_CHECK_QDRANT must be true when "
+                        "VECTOR_STORE_PROVIDER=qdrant in production"
+                    )
             prod_proxy_secret = (
                 self.proxy_shared_secret.get_secret_value().strip()
                 if self.proxy_shared_secret is not None

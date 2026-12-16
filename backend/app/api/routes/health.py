@@ -42,6 +42,43 @@ def _check_database_sync(settings: Settings, engine: Engine | None) -> ProbeStat
             target_engine.dispose()
 
 
+def _check_pgvector_sync(settings: Settings, engine: Engine | None) -> ProbeStatus:
+    created_engine = False
+    target_engine = engine
+    try:
+        if settings.database_url.startswith("sqlite://"):
+            return "unavailable"
+        if target_engine is None:
+            target_engine = build_db_engine(settings)
+            created_engine = True
+        with target_engine.connect() as connection:
+            if connection.dialect.name != "postgresql":
+                return "unavailable"
+            has_ext = connection.execute(
+                text("SELECT 1 FROM pg_extension WHERE extname = 'vector'")
+            ).first()
+            has_table = connection.execute(
+                text("SELECT to_regclass('public.chunk_embeddings')")
+            ).scalar()
+        return "ok" if (has_ext is not None and has_table is not None) else "unavailable"
+    except Exception as exc:
+        logger.warning("pgvector readiness check failed: %s", type(exc).__name__)
+        return "unavailable"
+    finally:
+        if created_engine and target_engine is not None:
+            target_engine.dispose()
+
+
+async def check_pgvector_readiness(
+    settings: Settings,
+    engine: Engine | None = None,
+) -> ProbeStatus:
+    """Verify PostgreSQL vector extension and chunk_embeddings schema without blocking."""
+    if not settings.readiness_check_db:
+        return "skipped"
+    return await anyio.to_thread.run_sync(_check_pgvector_sync, settings, engine)
+
+
 async def check_database_readiness(
     settings: Settings,
     engine: Engine | None = None,
@@ -125,16 +162,26 @@ async def readiness_check(request: Request) -> JSONResponse:
     settings: Settings = request.app.state.settings
     db_probe: DatabaseProbeCallable = request.app.state.db_probe
     qdrant_probe: QdrantProbeCallable = request.app.state.qdrant_probe
+    pgvector_probe: DatabaseProbeCallable = getattr(
+        request.app.state, "pgvector_probe", check_pgvector_readiness
+    )
     db_engine: Engine | None = getattr(request.app.state, "db_engine", None)
 
     db_status = await _invoke_db_probe(db_probe, settings, db_engine)
-    qdrant_status = await _invoke_qdrant_probe(qdrant_probe, settings)
-
-    checks: dict[str, ReadinessCheck] = {
-        "config": ReadinessCheck(status="ok"),
-        "database": ReadinessCheck(status=db_status),
-        "qdrant": ReadinessCheck(status=qdrant_status),
-    }
+    if settings.vector_store_provider == "pgvector":
+        pgvec_status = await _invoke_db_probe(pgvector_probe, settings, db_engine)
+        checks: dict[str, ReadinessCheck] = {
+            "config": ReadinessCheck(status="ok"),
+            "database": ReadinessCheck(status=db_status),
+            "pgvector": ReadinessCheck(status=pgvec_status),
+        }
+    else:
+        qdrant_status = await _invoke_qdrant_probe(qdrant_probe, settings)
+        checks = {
+            "config": ReadinessCheck(status="ok"),
+            "database": ReadinessCheck(status=db_status),
+            "qdrant": ReadinessCheck(status=qdrant_status),
+        }
     allowed_statuses = {"ok"} if settings.app_env == "production" else {"ok", "skipped"}
     is_ready = all(check.status in allowed_statuses for check in checks.values())
     payload = ReadinessResponse(

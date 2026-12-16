@@ -21,7 +21,7 @@ from backend.app.schemas.sessions import SessionDeleteResponse, SessionResponse
 from backend.app.storage.database import get_db
 from backend.app.storage.models import DocumentRecord, SessionRecord
 from backend.app.storage.outbox import enqueue_vector_cleanup, process_vector_cleanup_outbox
-from backend.app.storage.vector_store import QdrantVectorStore
+from backend.app.storage.vector_store import VectorStore
 
 router = APIRouter(prefix="/api/v1/sessions", tags=["sessions"])
 
@@ -78,13 +78,13 @@ def create_session(
     bm25_cache: SessionBM25Cache = request.app.state.bm25_cache
     purged = purge_expired_sessions(
         db,
-        collection_name=settings.qdrant_collection,
+        collection_name=settings.vector_collection_name,
         bm25_cache=bm25_cache,
     )
     session, raw_token = create_new_session(db, settings)
     if purged > 0:
         session_factory: sessionmaker[Session] = request.app.state.db_session_factory
-        vector_store: QdrantVectorStore = request.app.state.vector_store
+        vector_store: VectorStore = request.app.state.vector_store
         process_vector_cleanup_outbox(session_factory, vector_store)
 
     set_session_cookies(
@@ -121,7 +121,7 @@ def delete_current_session(
         db,
         session_id=session_id,
         document_id=None,
-        collection_name=settings.qdrant_collection,
+        collection_name=settings.vector_collection_name,
         reason="session_delete",
     )
     db.delete(session)
@@ -131,7 +131,7 @@ def delete_current_session(
     bm25_cache.invalidate_session(session_id)
 
     session_factory: sessionmaker[Session] = request.app.state.db_session_factory
-    vector_store: QdrantVectorStore = request.app.state.vector_store
+    vector_store: VectorStore = request.app.state.vector_store
     process_vector_cleanup_outbox(session_factory, vector_store)
 
     clear_session_cookies(response, settings)

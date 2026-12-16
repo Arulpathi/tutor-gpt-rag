@@ -30,7 +30,7 @@ from backend.app.rag.chat_service import ConversationTurnGuard
 from backend.app.schemas.errors import ErrorResponse
 from backend.app.storage.database import build_db_engine, build_session_factory
 from backend.app.storage.outbox import process_vector_cleanup_outbox
-from backend.app.storage.vector_store import QdrantVectorStore, build_vector_store
+from backend.app.storage.vector_store import VectorStore, build_vector_store
 
 logger = logging.getLogger(__name__)
 PdfParserCallable = Callable[..., Awaitable[ParsedPdfResult]]
@@ -105,7 +105,7 @@ class UploadRequestSizeLimitMiddleware:
 
 def _run_maintenance_cycle(
     session_factory,
-    vector_store: QdrantVectorStore,
+    vector_store: VectorStore,
     bm25_cache: SessionBM25Cache,
     *,
     stale_after_seconds: int,
@@ -134,9 +134,10 @@ def create_app(
     *,
     db_probe: health.DatabaseProbeCallable | None = None,
     qdrant_probe: health.QdrantProbeCallable | None = None,
+    pgvector_probe: health.DatabaseProbeCallable | None = None,
     pdf_parser: PdfParserCallable | None = None,
     embedding_provider: EmbeddingProvider | None = None,
-    vector_store: QdrantVectorStore | None = None,
+    vector_store: VectorStore | None = None,
     llm_provider: LLMProvider | None = None,
 ) -> FastAPI:
     """Create and configure the FastAPI application without side-effect downloads."""
@@ -146,7 +147,11 @@ def create_app(
     db_engine = build_db_engine(resolved_settings)
     db_session_factory = build_session_factory(db_engine)
     resolved_embedder = embedding_provider or build_embedding_provider(resolved_settings)
-    resolved_vector_store = vector_store or build_vector_store(resolved_settings)
+    resolved_vector_store = vector_store or build_vector_store(
+        resolved_settings,
+        db_engine=db_engine,
+        session_factory=db_session_factory,
+    )
     resolved_llm_provider = llm_provider or build_llm_provider(resolved_settings)
     bm25_cache = SessionBM25Cache(
         max_cached_sessions=resolved_settings.bm25_max_cached_sessions,
@@ -162,7 +167,7 @@ def create_app(
                 resolved_vector_store,
                 bm25_cache,
                 stale_after_seconds=resolved_settings.stale_processing_timeout_seconds,
-                collection_name=resolved_settings.qdrant_collection,
+                collection_name=resolved_settings.vector_collection_name,
             )
         )
 
@@ -176,7 +181,7 @@ def create_app(
                         resolved_vector_store,
                         bm25_cache,
                         stale_after_seconds=resolved_settings.stale_processing_timeout_seconds,
-                        collection_name=resolved_settings.qdrant_collection,
+                        collection_name=resolved_settings.vector_collection_name,
                     )
                 )
 
@@ -202,6 +207,7 @@ def create_app(
     application.state.settings = resolved_settings
     application.state.db_probe = db_probe or health.check_database_readiness
     application.state.qdrant_probe = qdrant_probe or health.check_qdrant_readiness
+    application.state.pgvector_probe = pgvector_probe or health.check_pgvector_readiness
     application.state.db_engine = db_engine
     application.state.db_session_factory = db_session_factory
     application.state.rate_limiter = SlidingWindowRateLimiter()

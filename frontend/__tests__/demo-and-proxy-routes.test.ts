@@ -280,6 +280,9 @@ describe("Proxy and Demo Route Security Hardening", () => {
     expect(healthRes.status).toBe(200);
     const healthHeaders = fetchMock.mock.calls[1]?.[1]?.headers as Headers;
     expect(healthHeaders.get("authorization")).toBe("Bearer hf_test_read_token_123");
+    // Ensure redirect blocking is active on authenticated proxy and health fetches
+    expect(fetchMock.mock.calls[0]?.[1]?.redirect).toBe("manual");
+    expect(fetchMock.mock.calls[1]?.[1]?.redirect).toBe("manual");
 
     delete process.env.HF_SPACE_TOKEN;
     await healthGet();

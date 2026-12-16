@@ -165,6 +165,8 @@ def run_benchmark(
     split: str = "all",
     qdrant_mode: str = "memory",
     qdrant_url: str = "http://localhost:6333",
+    vector_store_provider: str = "qdrant",
+    database_url: str | None = None,
 ) -> dict[str, Any]:
     """Execute reproducible retrieval evaluation across dense, bm25, and hybrid."""
     dataset = json.loads(dataset_path.read_text(encoding="utf-8"))
@@ -177,11 +179,13 @@ def run_benchmark(
     with tempfile.TemporaryDirectory(prefix="tutorgpt_eval_") as tmp_dir_raw:
         tmp_dir = Path(tmp_dir_raw)
         db_path = tmp_dir / "eval.db"
+        resolved_db_url = database_url or f"sqlite:///{db_path.as_posix()}"
         settings = Settings(
             app_env="test",
-            database_url=f"sqlite:///{db_path.as_posix()}",
+            database_url=resolved_db_url,
             temp_upload_dir=str(tmp_dir / "uploads"),
             embedding_provider=provider,  # type: ignore[arg-type]
+            vector_store_provider=vector_store_provider,  # type: ignore[arg-type]
             qdrant_mode=qdrant_mode,  # type: ignore[arg-type]
             qdrant_url=qdrant_url,
             qdrant_collection=f"tutorgpt_eval_{os.getpid()}",
@@ -189,7 +193,15 @@ def run_benchmark(
             session_create_rate_limit=100,
         )
         app = create_app(settings)
-        Base.metadata.create_all(bind=app.state.db_engine)
+        if vector_store_provider == "pgvector" and database_url:
+            from alembic import command as alembic_command
+            from alembic.config import Config as AlembicConfig
+
+            cfg = AlembicConfig(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+            cfg.set_main_option("sqlalchemy.url", settings.database_url)
+            alembic_command.upgrade(cfg, "head")
+        else:
+            Base.metadata.create_all(bind=app.state.db_engine)
 
         with TestClient(app) as client:
             sess_a = client.post("/api/v1/sessions").json()
@@ -277,14 +289,16 @@ def run_benchmark(
             if probe_search.status_code != 404:
                 isolation_violations += 1
 
-            # Cleanup Qdrant test collection if remote
-            if qdrant_mode == "remote":
+            # Cleanup Qdrant test collection or Postgres eval sessions
+            if vector_store_provider == "qdrant" and qdrant_mode == "remote":
                 try:
                     app.state.vector_store._get_client().delete_collection(
                         settings.qdrant_collection
                     )
                 except Exception:
                     pass
+            client.delete("/api/v1/sessions/current", headers={"X-CSRF-Token": csrf_a})
+            client_b.delete("/api/v1/sessions/current", headers={"X-CSRF-Token": csrf_b})
 
         indexing_ms = round(total_indexing_sec * 1000.0, 2)
         throughput = (
@@ -311,7 +325,8 @@ def run_benchmark(
                 "platform": platform.platform(),
                 "python_version": platform.python_version(),
                 "cpu_count": os.cpu_count(),
-                "qdrant_mode": qdrant_mode,
+                "vector_store_provider": vector_store_provider,
+                "qdrant_mode": qdrant_mode if vector_store_provider == "qdrant" else None,
             },
             "cold_start_model_init_ms": cold_start_ms,
             "indexing_total_ms": indexing_ms,
@@ -363,6 +378,8 @@ def main() -> int:
     )
     parser.add_argument("--provider", choices=["fastembed", "fake"], default="fastembed")
     parser.add_argument("--split", choices=["all", "dev", "held_out"], default="all")
+    parser.add_argument("--vector-store", choices=["qdrant", "pgvector"], default="qdrant")
+    parser.add_argument("--database-url", default=None)
     parser.add_argument("--qdrant-mode", choices=["memory", "remote"], default="memory")
     parser.add_argument("--qdrant-url", default="http://localhost:6333")
     parser.add_argument("--output-json", type=Path, default=None)
@@ -378,6 +395,8 @@ def main() -> int:
         split=args.split,
         qdrant_mode=args.qdrant_mode,
         qdrant_url=args.qdrant_url,
+        vector_store_provider=args.vector_store,
+        database_url=args.database_url,
     )
     md = format_markdown_summary(report)
     print(md)

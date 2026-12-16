@@ -26,6 +26,10 @@ Runtime: `Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.41`, Python
 | **`held_out`** | `bm25` | 12 / 2 | 0.917 | 1.000 | 1.000 | 0.917 | 0.217 | 0.958 | 1.000 | 2.96 | 4.11 | 0 |
 | **`held_out`** | **`hybrid`** | 12 / 2 | **0.958** | 0.958 | 1.000 | **1.000** | 0.217 | **1.000** | 1.000 | 19.48 | 23.99 | 0 |
 
+### 3. Vector Adapter Equivalence (`QdrantVectorStore` vs. Production `PgVectorStore`)
+
+To guarantee identical retrieval quality when migrating production vector storage from Qdrant Cloud to Neon PostgreSQL `pgvector`, [`eval/run_retrieval_eval.py`](../eval/run_retrieval_eval.py) supports `--vector-store {qdrant,pgvector}` across identical `FastEmbed` (`BAAI/bge-small-en-v1.5`) embeddings and [`test_pgvector_integration.py`](../backend/tests/test_pgvector_integration.py) asserts exact parity (`Recall@1/3/5` and `MRR@5` within `1e-4`, `0` isolation violations) across `dense`, `bm25`, and `hybrid` modes in PostgreSQL 16 + `pgvector` CI. Live Neon `pgvector` vs. Qdrant equivalence metrics from CI are linked cleanly below once verified on GitHub Actions.
+
 ---
 
 ## Part II — P1C Grounded Generation Benchmark (`tutorgpt-synthetic-generation-benchmark-v1`)

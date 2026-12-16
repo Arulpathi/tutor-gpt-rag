@@ -171,3 +171,39 @@ def test_p1b_embedding_qdrant_and_retrieval_defaults() -> None:
 def test_chunk_overlap_must_be_less_than_target() -> None:
     with pytest.raises(ValidationError):
         Settings(chunk_target_tokens=128, chunk_overlap_tokens=128)
+
+
+def test_pgvector_production_allows_missing_qdrant_and_rejects_sqlite() -> None:
+    prod_pgvec = Settings(
+        app_env="production",
+        vector_store_provider="pgvector",
+        session_secret=SecretStr("a_very_strong_random_session_secret_value_123456"),
+        proxy_shared_secret=SecretStr("a_very_strong_proxy_shared_secret_value_123"),
+        database_url="postgres://user:pass@ep-neon.us-east-2.aws.neon.tech/neondb?sslmode=require",
+        readiness_check_db=True,
+        readiness_check_qdrant=False,
+        qdrant_api_key=None,
+        allowed_origins="https://tutorgpt.example.com",
+        session_cookie_secure=True,
+    )
+    assert prod_pgvec.vector_store_provider == "pgvector"
+    assert prod_pgvec.vector_collection_name == "pgvector:chunk_embeddings"
+
+    with pytest.raises(ValidationError):
+        Settings(
+            app_env="test",
+            vector_store_provider="pgvector",
+            database_url="sqlite:///./local.db",
+        )
+
+    with pytest.raises(ValidationError):
+        Settings(
+            app_env="production",
+            vector_store_provider="pgvector",
+            session_secret=SecretStr("a_very_strong_random_session_secret_value_123456"),
+            proxy_shared_secret=SecretStr("a_very_strong_proxy_shared_secret_value_123"),
+            database_url="postgresql+psycopg://u:p@db.example.com/app",
+            readiness_check_db=False,
+            allowed_origins="https://tutorgpt.example.com",
+            session_cookie_secure=True,
+        )

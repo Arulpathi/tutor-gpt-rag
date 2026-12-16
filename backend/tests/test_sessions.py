@@ -165,3 +165,34 @@ def test_rate_limiter_bounds_tracked_key_growth() -> None:
         allowed, _ = limiter.check_and_record(f"ip-{idx}", limit=5, window_seconds=60)
         assert allowed is True
     assert limiter.tracked_key_count <= 3
+
+
+def test_cookie_session_takes_precedence_over_gateway_bearer_and_keeps_csrf(tmp_path: Path) -> None:
+    app, _ = _build_session_app(tmp_path)
+    with TestClient(app) as client:  # type: ignore[arg-type]
+        created = client.post("/api/v1/sessions").json()
+
+        # Simulate HF private Space gateway forwarding Authorization Bearer token alongside cookie
+        current = client.get(
+            "/api/v1/sessions/current",
+            headers={"Authorization": "Bearer hf_gateway_proxy_token_ignored"},
+        )
+        assert current.status_code == 200
+        assert current.json()["session_id"] == created["session_id"]
+
+        # Cookie auth path MUST still require matching CSRF header on state-changing requests
+        no_csrf = client.delete(
+            "/api/v1/sessions/current",
+            headers={"Authorization": "Bearer hf_gateway_proxy_token_ignored"},
+        )
+        assert no_csrf.status_code == 403
+        assert no_csrf.json()["error_code"] == "CSRF_VALIDATION_FAILED"
+
+        with_csrf = client.delete(
+            "/api/v1/sessions/current",
+            headers={
+                "Authorization": "Bearer hf_gateway_proxy_token_ignored",
+                "X-CSRF-Token": created["csrf_token"],
+            },
+        )
+        assert with_csrf.status_code == 200

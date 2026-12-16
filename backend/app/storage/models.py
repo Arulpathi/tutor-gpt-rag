@@ -3,6 +3,7 @@
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
@@ -279,3 +280,55 @@ class ConversationMessageRecord(Base):
     )
 
     conversation: Mapped[ConversationRecord] = relationship(back_populates="messages")
+
+
+class ChunkEmbeddingRecord(Base):
+    """Generation-fenced pgvector embedding record without raw document text duplication."""
+
+    __tablename__ = "chunk_embeddings"
+    __table_args__ = (
+        CheckConstraint("indexing_generation >= 1", name="ck_chunk_embeddings_gen_positive"),
+        CheckConstraint("page_number >= 1", name="ck_chunk_embeddings_page_positive"),
+        CheckConstraint("chunk_index >= 0", name="ck_chunk_embeddings_index_non_negative"),
+        Index(
+            "ix_chunk_embeddings_scope",
+            "session_id",
+            "document_id",
+            "embedding_model",
+            "embedding_version",
+            "indexing_generation",
+        ),
+        Index(
+            "ix_chunk_embeddings_document_gen",
+            "document_id",
+            "indexing_generation",
+        ),
+    )
+
+    chunk_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("document_chunks.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    indexing_generation: Mapped[int] = mapped_column(Integer, primary_key=True)
+    document_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("documents.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    session_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("sessions.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    page_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    embedding_model: Mapped[str] = mapped_column(String(120), nullable=False)
+    embedding_version: Mapped[str] = mapped_column(String(120), nullable=False)
+    embedding: Mapped[list[float]] = mapped_column(
+        Vector(384).with_variant(Text(), "sqlite"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
