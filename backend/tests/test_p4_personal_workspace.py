@@ -523,3 +523,76 @@ def test_concurrent_personal_ingestion_backpressure_returns_503(tmp_path: Path) 
             f2 = pool.submit(_up, c2, s2["csrf_token"], "b.pdf", pdf_b)
             statuses = sorted([f1.result(), f2.result()])
         assert statuses == [201, 503]
+
+
+def test_disable_personal_workspace_blocks_existing_upload_and_index(tmp_path: Path) -> None:
+    app, settings = _build_p4_app(tmp_path, personal_workspace_enabled=True)
+    with TestClient(app) as client:
+        sess = client.post("/api/v1/sessions", json={"mode": "personal"}).json()
+        headers = {"X-CSRF-Token": sess["csrf_token"]}
+        pdf = make_digital_pdf_bytes(["Study note for testing the personal workspace switch."])
+        first = client.post(
+            "/api/v1/documents",
+            files={"file": ("original.pdf", pdf, "application/pdf")},
+            headers=headers,
+        )
+        assert first.status_code == 201
+        doc_id = first.json()["id"]
+
+        settings.personal_workspace_enabled = False
+        second = client.post(
+            "/api/v1/documents",
+            files={"file": ("other.pdf", pdf, "application/pdf")},
+            headers=headers,
+        )
+        assert second.status_code == 403
+        assert second.json()["error_code"] == "PERSONAL_WORKSPACE_DISABLED"
+        index = client.post(f"/api/v1/documents/{doc_id}/index", headers=headers)
+        assert index.status_code == 403
+        assert index.json()["error_code"] == "PERSONAL_WORKSPACE_DISABLED"
+        assert client.get(f"/api/v1/documents/{doc_id}").status_code == 200
+        assert client.delete("/api/v1/sessions/current", headers=headers).status_code == 200
+
+
+def test_indexing_attempt_budget_and_idempotent_ready(tmp_path: Path) -> None:
+    app, _ = _build_p4_app(
+        tmp_path,
+        personal_workspace_enabled=True,
+        global_max_ingestions_per_window=2,
+    )
+    with TestClient(app) as client:
+        sess = client.post("/api/v1/sessions", json={"mode": "personal"}).json()
+        headers = {"X-CSRF-Token": sess["csrf_token"]}
+        ids = []
+        for i in range(2):
+            pdf = make_digital_pdf_bytes([f"Index budget test document {i} contains study text."])
+            up = client.post(
+                "/api/v1/documents",
+                files={"file": (f"study_{i}.pdf", pdf, "application/pdf")},
+                headers=headers,
+            )
+            assert up.status_code == 201
+            ids.append(up.json()["id"])
+
+        original_upsert = app.state.vector_store.upsert_document_chunks
+        app.state.vector_store.upsert_document_chunks = lambda *_a, **_k: 0
+        assert client.post(f"/api/v1/documents/{ids[0]}/index", headers=headers).status_code == 500
+        app.state.vector_store.upsert_document_chunks = original_upsert
+        assert client.post(f"/api/v1/documents/{ids[0]}/index", headers=headers).status_code == 200
+        assert client.post(f"/api/v1/documents/{ids[0]}/index", headers=headers).status_code == 200
+        denied = client.post(f"/api/v1/documents/{ids[1]}/index", headers=headers)
+        assert denied.status_code == 429
+        assert "Retry-After" in denied.headers
+        assert client.get(f"/api/v1/documents/{ids[1]}").json()["status"] == "parsed"
+
+
+def test_constrained_processing_profile_shares_heavy_work_slot(tmp_path: Path) -> None:
+    app, _ = _build_p4_app(
+        tmp_path,
+        personal_workspace_enabled=True,
+        max_concurrent_ingestions=1,
+        max_concurrent_indexing=1,
+    )
+    assert app.state.ingestion_semaphore is app.state.indexing_semaphore
+    assert app.state.ingestion_semaphore is app.state.retrieval_semaphore
+    assert app.state.ingestion_semaphore is app.state.llm_semaphore

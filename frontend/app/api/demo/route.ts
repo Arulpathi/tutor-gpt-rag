@@ -459,6 +459,15 @@ export async function POST(request: NextRequest) {
       freshSessionCreated = true;
     }
 
+    if (activeSession.mode === "personal") {
+      return jsonError(
+        409,
+        "WORKSPACE_MODE_MISMATCH",
+        "Reset your personal workspace before exploring the sample demo.",
+        responseHeaders,
+      );
+    }
+
     // Establish Set-Cookie immediately before long-running uploads/indexing whenever a fresh session is minted.
     const effectivePhase: DemoInitPhase = freshSessionCreated
       ? "bootstrap"

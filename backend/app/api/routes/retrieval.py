@@ -1,5 +1,6 @@
 """Authenticated dense, BM25, and hybrid RRF retrieval endpoints."""
 
+import asyncio
 from functools import partial
 
 import anyio
@@ -7,6 +8,7 @@ from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend.app.core.config import Settings
+from backend.app.core.errors import ServiceBusyError
 from backend.app.core.security import get_current_session
 from backend.app.providers.embeddings import EmbeddingProvider
 from backend.app.rag.bm25 import SessionBM25Cache
@@ -34,18 +36,29 @@ async def search_evidence(
     vector_store: QdrantVectorStore = request.app.state.vector_store
     bm25_cache: SessionBM25Cache = request.app.state.bm25_cache
 
-    return await anyio.to_thread.run_sync(
-        partial(
-            execute_retrieval_search,
-            session_factory,
-            session_id=session.id,
-            query=payload.query,
-            requested_document_ids=payload.document_ids,
-            retrieval_mode=payload.retrieval_mode,
-            top_k=payload.top_k,
-            settings=settings,
-            embedding_provider=embedding_provider,
-            vector_store=vector_store,
-            bm25_cache=bm25_cache,
+    semaphore: asyncio.Semaphore | None = request.app.state.retrieval_semaphore
+    if semaphore is not None:
+        try:
+            await asyncio.wait_for(semaphore.acquire(), timeout=0.05)
+        except TimeoutError as exc:
+            raise ServiceBusyError("Search capacity is busy. Please retry shortly.") from exc
+
+    try:
+        return await anyio.to_thread.run_sync(
+            partial(
+                execute_retrieval_search,
+                session_factory,
+                session_id=session.id,
+                query=payload.query,
+                requested_document_ids=payload.document_ids,
+                retrieval_mode=payload.retrieval_mode,
+                top_k=payload.top_k,
+                settings=settings,
+                embedding_provider=embedding_provider,
+                vector_store=vector_store,
+                bm25_cache=bm25_cache,
+            )
         )
-    )
+    finally:
+        if semaphore is not None:
+            semaphore.release()

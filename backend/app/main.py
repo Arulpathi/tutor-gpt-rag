@@ -220,6 +220,18 @@ def create_app(
     application.state.llm_semaphore = asyncio.Semaphore(
         resolved_settings.llm_max_concurrent_requests
     )
+    # A 1/1 worker profile is used by the memory-constrained public deployment.
+    # Serialize heavy document processing and query inference across request types,
+    # not just within each endpoint, without reducing local/CI default concurrency.
+    application.state.retrieval_semaphore = None
+    if (
+        resolved_settings.max_concurrent_ingestions == 1
+        and resolved_settings.max_concurrent_indexing == 1
+    ):
+        heavy_work_slot = application.state.ingestion_semaphore
+        application.state.indexing_semaphore = heavy_work_slot
+        application.state.llm_semaphore = heavy_work_slot
+        application.state.retrieval_semaphore = heavy_work_slot
     application.state.pdf_parser = pdf_parser or parse_pdf_isolated
     application.state.embedding_provider = resolved_embedder
     application.state.vector_store = resolved_vector_store

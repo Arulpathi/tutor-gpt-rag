@@ -68,7 +68,7 @@ export function LandingOnboarding({
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <Badge tone="indigo">Zero-Retention Study Demo</Badge>
+          <Badge tone="indigo">Temporary Study Workspace</Badge>
           <ThemeToggle />
         </div>
       </header>
@@ -81,7 +81,7 @@ export function LandingOnboarding({
               Grounded PDF Q&amp;A with Inspectable Source Citations
             </h1>
             <p className="mt-3 text-sm sm:text-base text-[var(--text-secondary)] leading-relaxed">
-              Study with verified page citations and zero guesswork. Choose our pre-loaded 4-PDF
+              Study with AI answers linked to source pages. Choose our pre-loaded 4-PDF
               sample demo or open a temporary personal workspace for your own digital study PDFs.
             </p>
 
@@ -151,10 +151,11 @@ export function LandingOnboarding({
 
             <div className="mt-4 space-y-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)] leading-relaxed">
               <p>
-                <strong className="text-[var(--text-primary)]">Temporary &amp; private:</strong>{" "}
-                Uploaded PDFs are extracted to text chunks only for your isolated session, expire
-                automatically (2 hours for personal workspaces) or immediately on Reset Session, and
-                send excerpts to Groq only if you consent. Do not upload confidential or private files.
+                <strong className="text-[var(--text-primary)]">Temporary workspace:</strong>{" "}
+                Uploaded PDFs are processed into stored text chunks for your isolated session.
+                Personal sessions expire after 2 hours; expired data is cleaned up when the server is
+                running. Reset Session deletes your active workspace. Excerpts go to Groq only with
+                your consent. Do not upload confidential or private files.
               </p>
               <p>
                 <strong className="text-[var(--text-primary)]">Wake-up note:</strong> After 15

@@ -183,6 +183,11 @@ def _reserve_document_slot(
         storage_used = int(quota_row[1] or 0)
         effective_limits = resolve_session_limits(settings, session_row.mode)
 
+        if session_row.mode == "personal" and not settings.allow_personal_workspaces:
+            raise ForbiddenError(
+                "Personal PDF workspaces are currently disabled on this deployment.",
+                error_code="PERSONAL_WORKSPACE_DISABLED",
+            )
         if doc_count >= effective_limits.max_documents:
             raise UnprocessableEntityError(
                 f"Session document limit ({effective_limits.max_documents}) reached.",
@@ -348,6 +353,7 @@ def _reserve_indexing_slot(
     session_id: UUID,
     embedding_model: str,
     embedding_version: str,
+    settings: Settings,
 ) -> tuple[bool, DocumentResponse | None, list[DocumentChunkRecord], int]:
     """Lock session/doc rows, increment generation, and transition -> indexing."""
     with session_factory() as db:
@@ -405,6 +411,20 @@ def _reserve_indexing_slot(
                 error_code="EMPTY_DOCUMENT",
             )
 
+        if session_row.mode == "personal" and not settings.allow_personal_workspaces:
+            raise ForbiddenError(
+                "Personal PDF workspaces are currently disabled on this deployment.",
+                error_code="PERSONAL_WORKSPACE_DISABLED",
+            )
+        # Every real indexing attempt, including failed retries, consumes a
+        # separate persistent budget; idempotent ready responses do not.
+        consume_persistent_global_budget_in_tx(
+            db,
+            budget_key="global:indexing",
+            limit=settings.global_max_ingestions_per_window,
+            window_seconds=settings.global_budget_window_seconds,
+            error_message="Global PDF indexing capacity reached for this period.",
+        )
         doc.indexing_generation += 1
         generation = doc.indexing_generation
         doc.status = "indexing"
@@ -612,6 +632,12 @@ async def upload_document(
     limiter: SlidingWindowRateLimiter = request.app.state.rate_limiter
     client_id = get_client_identifier(request)
 
+    if session.mode == "personal" and not settings.allow_personal_workspaces:
+        raise ForbiddenError(
+            "Personal PDF workspaces are currently disabled on this deployment.",
+            error_code="PERSONAL_WORKSPACE_DISABLED",
+        )
+
     allowed, retry_after = limiter.check_and_record(
         f"upload:{session.id}:{client_id}",
         limit=settings.upload_rate_limit,
@@ -795,6 +821,7 @@ async def index_document(
                 session_id=session.id,
                 embedding_model=embedding_provider.model_name,
                 embedding_version=embedding_provider.model_version,
+                settings=settings,
             )
         )
         if already_ready and ready_resp is not None:
