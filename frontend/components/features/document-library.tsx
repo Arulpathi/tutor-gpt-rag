@@ -17,6 +17,8 @@ export interface DocumentLibraryProps {
   onIndexDocument: (docId: string) => Promise<void>;
   onDeleteDocument: (docId: string) => Promise<void>;
   indexingDocIds: string[];
+  onSwitchToPersonal?: () => void;
+  switchDisabled?: boolean;
 }
 
 function statusBadgeTone(status: DocumentResponse["status"]) {
@@ -42,6 +44,8 @@ export function DocumentLibrary({
   onIndexDocument,
   onDeleteDocument,
   indexingDocIds,
+  onSwitchToPersonal,
+  switchDisabled = false,
 }: DocumentLibraryProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const inputId = useId();
@@ -131,8 +135,19 @@ export function DocumentLibrary({
         >
           <strong>Public Demo Mode:</strong>{" "}
           {session?.personal_workspace_enabled
-            ? "This Demo session is locked to the 4 curated sample PDFs. Reset your session and select Study My Documents to upload your own PDFs."
+            ? "This demo session uses four sample PDFs. To upload your own PDFs, switch to a new personal workspace."
             : "This deployment supports the four curated sample PDFs. Personal uploads are currently unavailable."}
+          {session.mode === "demo" && session.personal_workspace_enabled && onSwitchToPersonal && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={switchDisabled}
+              onClick={onSwitchToPersonal}
+              className="mt-2 w-full"
+            >
+              Study My Documents
+            </Button>
+          )}
         </div>
       ) : (
         <div

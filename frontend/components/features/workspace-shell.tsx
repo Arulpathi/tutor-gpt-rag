@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Menu, PanelRight, X } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Badge, Button } from "@/components/ui/primitives";
+import { Badge, Button, ConfirmDialog } from "@/components/ui/primitives";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ChatWorkspace } from "@/components/features/chat-workspace";
 import { ConsentDialog } from "@/components/features/consent-dialog";
@@ -46,6 +46,9 @@ export function WorkspaceShell() {
   const [demoProgressMessage, setDemoProgressMessage] = useState<string | null>(null);
   const [canResumeDemo, setCanResumeDemo] = useState(false);
   const [personalLoading, setPersonalLoading] = useState(false);
+  const [switchOpen, setSwitchOpen] = useState(false);
+  const [switchBusy, setSwitchBusy] = useState(false);
+  const [switchError, setSwitchError] = useState<string | null>(null);
   const [capabilities, setCapabilities] = useState<WorkspaceCapabilitiesResponse | null>(null);
 
   const sessionGenerationRef = useRef(0);
@@ -264,6 +267,22 @@ export function WorkspaceShell() {
       throw new Error(
         "Failed to delete server session data. Your workspace data may still exist — please retry.",
       );
+    }
+  };
+
+  const handleSwitchToPersonal = async () => {
+    if (switchBusy) return;
+    setSwitchBusy(true);
+    setSwitchError(null);
+    try {
+      // Never carry demo consent, documents, or chats into a personal session.
+      await handleResetSession();
+      setSwitchOpen(false);
+      await handleStartPersonal();
+    } catch (err) {
+      setSwitchError(err instanceof Error ? err.message : "Unable to switch workspace. Please retry.");
+    } finally {
+      setSwitchBusy(false);
     }
   };
 
@@ -518,6 +537,11 @@ export function WorkspaceShell() {
         onIndexDocument={handleIndexDocument}
         onDeleteDocument={handleDeleteDocument}
         indexingDocIds={indexingDocIds}
+        onSwitchToPersonal={() => {
+          setSwitchError(null);
+          setSwitchOpen(true);
+        }}
+        switchDisabled={switchBusy || demoLoading || sendChatMutation.isPending || indexingDocIds.length > 0}
       />
       <ConversationSidebar
         conversations={conversations}
@@ -703,6 +727,20 @@ export function WorkspaceShell() {
           </>
         )}
       </div>
+
+      <ConfirmDialog
+        open={switchOpen}
+        title="Switch to personal PDFs?"
+        description="This permanently clears the current demo documents and chat history, then opens a new temporary personal workspace. No demo consent or data will carry over."
+        confirmLabel="Clear Demo & Start Personal"
+        destructive
+        busy={switchBusy}
+        errorMessage={switchError}
+        onConfirm={() => void handleSwitchToPersonal()}
+        onCancel={() => {
+          if (!switchBusy) setSwitchOpen(false);
+        }}
+      />
 
       {/* Explicit consent gate dialog */}
       <ConsentDialog
