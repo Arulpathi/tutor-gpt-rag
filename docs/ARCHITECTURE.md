@@ -6,10 +6,10 @@ TutorGPT is a **modular monolith Python 3.12 + FastAPI backend** designed to pai
 
 | Package | Responsibility | Current State |
 | :--- | :--- | :--- |
-| `core/` | Settings validation & PostgreSQL URL normalization (`config.py`), defense-in-depth redacting JSON logging (`logging.py`), sanitized error envelopes (`errors.py`), bounded sliding-window rate limiter (`rate_limit.py`), session/CSRF/recovery auth (`security.py`) | Implemented (P0–P1C) |
-| `api/routes/` | `health.py`, `sessions.py`, `documents.py`, `retrieval.py`, `conversations.py` (`/api/v1/conversations*`, `/api/v1/chat`) | Implemented (P0–P1C) |
-| `schemas/` | Pydantic v2 contracts (`health.py`, `errors.py`, `sessions.py`, `documents.py`, `retrieval.py`, `conversations.py`) | Implemented (P0–P1C) |
-| `storage/` | SQLAlchemy 2.x ORM (`models.py`, `database.py`), Alembic migrations (`0001`–`0004`), unified `VectorStore` protocol + `QdrantVectorStore` (`vector_store.py`), `PgVectorStore` (`pgvector_store.py`), and `vector_cleanup_outbox` (`outbox.py`) | Implemented (P1A–P3) |
+| `core/` | Settings & mode limit resolution (`config.py`), logging (`logging.py`), error envelopes (`errors.py`), rate limiter (`rate_limit.py`), session/mode/CSRF/recovery auth (`security.py`) | Implemented (P0–P4) |
+| `api/routes/` | `health.py`, `sessions.py` (incl. `/capabilities`), `documents.py`, `retrieval.py`, `conversations.py` | Implemented (P0–P4) |
+| `schemas/` | Pydantic v2 contracts (`health.py`, `errors.py`, `sessions.py`, `documents.py`, `retrieval.py`, `conversations.py`) | Implemented (P0–P4) |
+| `storage/` | SQLAlchemy 2.x ORM (`models.py`, `database.py`), Alembic (`0001`–`0005`), `VectorStore` + `QdrantVectorStore` (`vector_store.py`), `PgVectorStore` (`pgvector_store.py`), `vector_cleanup_outbox` (`outbox.py`), `budgets.py` | Implemented (P1A–P4) |
 | `ingestion/` | Streaming upload validation (`validation.py`), isolated `pypdf` subprocess parser (`pdf_parser.py`, `pdf_worker.py`), offline `BAAI/bge-small-en-v1.5` WordPiece chunker (`chunker.py`) | Implemented (P1A) |
 | `providers/` | `EmbeddingProvider` (FastEmbed ONNX + Fake) (`embeddings.py`) and `LLMProvider` (`GroqLLMProvider` + `FakeLLMProvider`) (`llm.py`) | Implemented (P1B–P1C) |
 | `rag/` | `BM25Index` + LRU cache (`bm25.py`), `fuse_rrf` (`rrf.py`), `retrieval_service.py`, `context_budget.py`, `prompting.py`, `citation_verifier.py`, `chat_service.py` | Implemented (P1B–P1C) |
@@ -20,7 +20,8 @@ TutorGPT is a **modular monolith Python 3.12 + FastAPI backend** designed to pai
 
 - **Primary Engine:** PostgreSQL 16 (`psycopg[binary]`, with SQLite + `PRAGMA foreign_keys=ON` for lightweight unit tests).
 - **Schema Decisions:**
-  - `sessions`: UUID PK, HMAC-SHA256 `token_hash`, `csrf_token`, `expires_at` index, UTC timestamps.
+  - `sessions`: UUID PK, HMAC-SHA256 `token_hash`, `csrf_token`, `mode` (`'demo' | 'personal'`, added in `0005_p4_workspace_modes`), `ai_questions_used` (`>= 0`, added in `0005`), `expires_at` index, UTC timestamps.
+  - `global_budget_windows` (Alembic `0005_p4_workspace_modes`): Keyed PostgreSQL counter rows (`global:personal_sessions`, `global:ingestions`, `global:outbound_llm`) updated under `SELECT ... FOR UPDATE` inside `budgets.py` so global ceilings survive restarts and session rotation.
   - `documents`: UUID PK, `session_id` FK (`ON DELETE CASCADE`), `content_sha256` unique per session (`uq_documents_session_content_sha256`), active lifecycle states (`uploaded | parsing | parsed | indexing | ready | failed`), `failure_stage` (`parsing | indexing | NULL`), `indexed_chunk_count`, `embedding_model`, `embedding_version`, `indexed_at` (added in Alembic `0002_p1b_indexing_and_cleanup_outbox`).
   - `document_chunks`: UUID PK, `document_id` FK (`ON DELETE CASCADE`), 1-based `page_number`, `chunk_index`, deterministic `chunk_uid`, canonical `text`, `token_count`, `(char_start, char_end)`. Ownership is not duplicated onto `document_chunks`.
   - `vector_cleanup_outbox`: Durable PostgreSQL table recording `(session_id, document_id, indexing_generation, collection_name, reason, attempts, next_retry_at, last_error)` in the same transaction as document deletions, session deletions/expiries, and failed/interrupted indexing transitions.
@@ -101,6 +102,6 @@ TutorGPT is a **modular monolith Python 3.12 + FastAPI backend** designed to pai
   - `app/api/demo/route.ts` enforces CSRF verification on cookie-bearing sessions, coalesces concurrent initializations per session (`inFlightDemoBySession`), identifies the `4` synthetic sample PDFs (`cs204_lecture_notes.pdf`, `cs204_syllabus.pdf`, `cs204_benchmark_guide.pdf`, `untrusted_injection_sample.pdf`) via SHA-256 content hashes, and bounds new session creation rate.
   - `app/api/health/route.ts` exposes backend `/ready` checks at `/api/health` with a `5s` timeout.
 - **Workspace Modules (`frontend/components/`):**
-  - `LandingOnboarding`: 4-step pipeline overview + one-click demo vs. blank workspace + independent portfolio disclaimer.
-  - `DocumentLibrary`: Drag-and-drop/file-picker upload with real `XMLHttpRequest` multipart transfer %, authoritative backend state badges (`uploaded` -> `ready` | `failed`), explicit `OCR_REQUIRED` messaging, retry indexing, and native `<dialog>` delete confirmation.
-  - `ConversationSidebar` & `ChatWorkspace`: Scope filtering, paginated multi-turn Q&A, explicit opt-in `ConsentDialog` (`external_processing_consented=false` by default, offering local retrieval-only mode on decline), distinct `"Simulated Fake Provider"` vs. grounded/fallback/redacted badges, compact diagnostics, and clickable `[E#]` badges opening canonical PostgreSQL evidence in `EvidenceDrawer`.
+  - `LandingOnboarding`: Capabilities-driven dual mode entry (`Explore Demo` vs. `Study My Documents`), temporary storage & free-host wake guidance, 4-step pipeline overview, and independent portfolio disclaimer.
+  - `DocumentLibrary`: Drag-and-drop/file-picker upload with real `XMLHttpRequest` multipart transfer %, dynamic mode/global quotas (`2` docs / `2 MiB` / `20` pages / `40` chunks for personal mode, SHA-256 demo notice for demo mode), authoritative backend badges, `OCR_REQUIRED` clarity, failed-upload/indexing retry controls, and native `<dialog>` delete confirmation.
+  - `ConversationSidebar` & `ChatWorkspace`: Scope filtering, `AI Questions: used/max` header badge, paginated multi-turn Q&A, empty-workspace personal PDF prompt, explicit opt-in `ConsentDialog` (`external_processing_consented=false` by default, offering local retrieval-only mode on decline), distinct `"Simulated Fake Provider"` vs. grounded/fallback/redacted badges, compact diagnostics, and clickable `[E#]` badges opening canonical PostgreSQL evidence in `EvidenceDrawer`.

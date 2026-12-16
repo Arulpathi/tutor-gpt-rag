@@ -44,6 +44,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Workspace Capabilities
+         * @description Expose deployment workspace mode availability and server-enforced limits.
+         */
+        get: operations["get_workspace_capabilities_api_v1_sessions_capabilities_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions": {
         parameters: {
             query?: never;
@@ -828,6 +848,14 @@ export interface components {
             rrf_score?: number | null;
         };
         /**
+         * SessionCreateRequest
+         * @description Optional session creation request specifying immutable workspace mode.
+         */
+        SessionCreateRequest: {
+            /** Mode */
+            mode?: ("demo" | "personal") | null;
+        };
+        /**
          * SessionDeleteResponse
          * @description Confirmation payload after deleting the current session.
          */
@@ -854,6 +882,12 @@ export interface components {
              */
             session_id: string;
             /**
+             * Mode
+             * @default demo
+             * @enum {string}
+             */
+            mode: "demo" | "personal";
+            /**
              * Expires At
              * Format: date-time
              */
@@ -871,10 +905,35 @@ export interface components {
             /** Max Upload Bytes */
             max_upload_bytes: number;
             /**
+             * Max Pdf Pages
+             * @default 100
+             */
+            max_pdf_pages: number;
+            /**
+             * Max Chunks Per Doc
+             * @default 600
+             */
+            max_chunks_per_doc: number;
+            /**
+             * Ai Questions Used
+             * @default 0
+             */
+            ai_questions_used: number;
+            /**
+             * Max Ai Questions
+             * @default 20
+             */
+            max_ai_questions: number;
+            /**
              * Public Demo Only
              * @default false
              */
-            public_demo_only?: boolean;
+            public_demo_only: boolean;
+            /**
+             * Personal Workspace Enabled
+             * @default false
+             */
+            personal_workspace_enabled: boolean;
         };
         /** ValidationError */
         ValidationError: {
@@ -925,6 +984,38 @@ export interface components {
              * @default false
              */
             source_deleted: boolean;
+        };
+        /**
+         * WorkspaceCapabilitiesResponse
+         * @description Public deployment policy describing available workspace modes and limits.
+         */
+        WorkspaceCapabilitiesResponse: {
+            /** Personal Workspace Enabled */
+            personal_workspace_enabled: boolean;
+            /** Public Demo Only */
+            public_demo_only: boolean;
+            demo_limits: components["schemas"]["WorkspaceLimitsSummary"];
+            personal_limits: components["schemas"]["WorkspaceLimitsSummary"];
+        };
+        /**
+         * WorkspaceLimitsSummary
+         * @description Server-enforced resource boundaries exposed transparently to the UI.
+         */
+        WorkspaceLimitsSummary: {
+            /** Max Documents */
+            max_documents: number;
+            /** Max Upload Bytes */
+            max_upload_bytes: number;
+            /** Max Storage Bytes */
+            max_storage_bytes: number;
+            /** Max Pdf Pages */
+            max_pdf_pages: number;
+            /** Max Chunks Per Doc */
+            max_chunks_per_doc: number;
+            /** Ttl Seconds */
+            ttl_seconds: number;
+            /** Max Ai Questions */
+            max_ai_questions: number;
         };
     };
     responses: never;
@@ -984,7 +1075,7 @@ export interface operations {
             };
         };
     };
-    create_session_api_v1_sessions_post: {
+    get_workspace_capabilities_api_v1_sessions_capabilities_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -994,12 +1085,45 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceCapabilitiesResponse"];
+                };
+            };
+        };
+    };
+    create_session_api_v1_sessions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SessionCreateRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
             201: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["SessionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

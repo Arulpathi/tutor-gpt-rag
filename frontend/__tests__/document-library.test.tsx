@@ -84,6 +84,7 @@ describe("DocumentLibrary lifecycle and deletion confirmation", () => {
         documents={[]}
         session={{
           session_id: "sess-demo",
+          mode: "demo",
           expires_at: "2026-12-16T10:00:00Z",
           csrf_token: "csrf",
           document_count: 0,
@@ -91,7 +92,12 @@ describe("DocumentLibrary lifecycle and deletion confirmation", () => {
           max_documents: 5,
           max_storage_bytes: 26214400,
           max_upload_bytes: 4194304,
+          max_pdf_pages: 100,
+          max_chunks_per_doc: 600,
+          ai_questions_used: 0,
+          max_ai_questions: 20,
           public_demo_only: true,
+          personal_workspace_enabled: false,
         }}
         selectedDocIds={[]}
         onToggleSelectDoc={vi.fn()}
@@ -105,5 +111,56 @@ describe("DocumentLibrary lifecycle and deletion confirmation", () => {
     expect(screen.getByText(/Public Demo Mode:/i)).toBeInTheDocument();
     expect(screen.getByText(/PUBLIC_DEMO_ONLY_MODE=true/i)).toBeInTheDocument();
     expect(screen.queryByText(/Drop PDF here/i)).toBeNull();
+  });
+
+  it("displays personal workspace quotas and offers retry on failed upload", async () => {
+    let attempts = 0;
+    const onUploadFile = vi.fn(async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        throw new Error("The document processor is busy with another PDF right now.");
+      }
+    });
+
+    render(
+      <DocumentLibrary
+        documents={[]}
+        session={{
+          session_id: "sess-personal",
+          mode: "personal",
+          expires_at: "2026-12-17T02:00:00Z",
+          csrf_token: "csrf",
+          document_count: 0,
+          storage_used_bytes: 0,
+          max_documents: 2,
+          max_storage_bytes: 4194304,
+          max_upload_bytes: 2097152,
+          max_pdf_pages: 20,
+          max_chunks_per_doc: 40,
+          ai_questions_used: 0,
+          max_ai_questions: 5,
+          public_demo_only: false,
+          personal_workspace_enabled: true,
+        }}
+        selectedDocIds={[]}
+        onToggleSelectDoc={vi.fn()}
+        onUploadFile={onUploadFile}
+        onIndexDocument={vi.fn()}
+        onDeleteDocument={vi.fn()}
+        indexingDocIds={[]}
+      />,
+    );
+
+    expect(screen.getByText(/20 pages · 40 chunks/i)).toBeInTheDocument();
+    expect(screen.getByText(/Do not upload confidential files/i)).toBeInTheDocument();
+
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const validFile = new File(["%PDF-1.4\nStudy"], "study.pdf", { type: "application/pdf" });
+    fireEvent.change(fileInput, { target: { files: [validFile] } });
+
+    const retryBtn = await screen.findByRole("button", { name: /Retry Upload \(study\.pdf\)/i });
+    fireEvent.click(retryBtn);
+
+    await waitFor(() => expect(onUploadFile).toHaveBeenCalledTimes(2));
   });
 });

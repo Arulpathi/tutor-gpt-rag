@@ -18,13 +18,20 @@ test.describe("Mocked UI Workflows & Responsive Accessibility", () => {
 
     const baseSession = {
       session_id: SESSION_ID,
+      mode: "personal",
       expires_at: "2026-12-16T10:00:00Z",
       csrf_token: "csrf-mock-token",
       document_count: 1,
       storage_used_bytes: 4096,
-      max_documents: 5,
-      max_storage_bytes: 26214400,
-      max_upload_bytes: 10485760,
+      max_documents: 2,
+      max_storage_bytes: 4194304,
+      max_upload_bytes: 2097152,
+      max_pdf_pages: 20,
+      max_chunks_per_doc: 40,
+      ai_questions_used: 0,
+      max_ai_questions: 5,
+      public_demo_only: false,
+      personal_workspace_enabled: true,
     };
 
     const doc1 = {
@@ -55,6 +62,46 @@ test.describe("Mocked UI Workflows & Responsive Accessibility", () => {
       status: "parsed",
       indexed_chunk_count: 0,
     };
+
+    await page.route("**/api/v1/sessions/capabilities", async (route) => {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          personal_workspace_enabled: true,
+          public_demo_only: false,
+          demo_limits: {
+            max_documents: 5,
+            max_upload_bytes: 4194304,
+            max_storage_bytes: 26214400,
+            max_pdf_pages: 100,
+            max_chunks_per_doc: 600,
+            ttl_seconds: 86400,
+            max_ai_questions: 20,
+          },
+          personal_limits: {
+            max_documents: 2,
+            max_upload_bytes: 2097152,
+            max_storage_bytes: 4194304,
+            max_pdf_pages: 20,
+            max_chunks_per_doc: 40,
+            ttl_seconds: 7200,
+            max_ai_questions: 5,
+          },
+        }),
+      });
+    });
+
+    await page.route("**/api/v1/sessions", async (route) => {
+      activeSession = true;
+      docDeleted = true;
+      uploadedAdded = false;
+      return route.fulfill({
+        status: 201,
+        contentType: "application/json",
+        body: JSON.stringify({ ...baseSession, document_count: 0, storage_used_bytes: 0 }),
+      });
+    });
 
     await page.route("**/api/v1/sessions/current", async (route) => {
       if (route.request().method() === "DELETE") {
@@ -357,11 +404,11 @@ test.describe("Mocked UI Workflows & Responsive Accessibility", () => {
       });
     });
 
-    // 1. Desktop 1440px viewport: Landing -> One-Click Synthetic Demo
+    // 1. Desktop 1440px viewport: Landing -> Explore Demo, then Study My Documents
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
     await expect(page.getByRole("heading", { name: /Grounded PDF Q&A/i })).toBeVisible();
-    await page.getByRole("button", { name: /Launch Synthetic Demo/i }).click();
+    await page.getByRole("button", { name: /Explore Demo/i }).click();
     await expect(page.getByText("cs204_lecture_notes.pdf")).toBeVisible();
 
     // 2. Upload second PDF via file input & verify indexing triggers

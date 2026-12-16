@@ -10,7 +10,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from backend.app.core.config import Settings
+from backend.app.core.config import Settings, resolve_session_limits
 from backend.app.core.errors import (
     ConflictError,
     NotFoundError,
@@ -52,6 +52,7 @@ from backend.app.schemas.conversations import (
     ChatResponse,
     VerifiedCitation,
 )
+from backend.app.storage.budgets import consume_persistent_global_budget
 from backend.app.storage.models import (
     ConversationMessageRecord,
     ConversationRecord,
@@ -394,17 +395,6 @@ def _execute_grounded_chat_locked(
     llm_provider: LLMProvider,
     rate_limiter: SlidingWindowRateLimiter,
 ) -> ChatResponse:
-    allowed_turn, retry_after = rate_limiter.check_and_record(
-        f"chat_turn:{session_id}",
-        limit=settings.llm_session_chat_turn_limit,
-        window_seconds=settings.llm_rate_limit_window_seconds,
-    )
-    if not allowed_turn:
-        raise RateLimitError(
-            "Session chat turn quota reached. Please retry later.",
-            retry_after_seconds=retry_after,
-        )
-
     # Phase 1: Lock SessionRecord -> ConversationRecord atomically, check quotas, read history
     with session_factory() as db:
         session_row = db.scalar(
@@ -413,6 +403,28 @@ def _execute_grounded_chat_locked(
         now = utc_now()
         if session_row is None or ensure_utc(session_row.expires_at) <= now:
             raise UnauthorizedError("Session is invalid or expired.")
+
+        effective_limits = resolve_session_limits(settings, session_row.mode)
+        if session_row.ai_questions_used >= effective_limits.max_ai_questions:
+            remaining_ttl = max(
+                1, int((ensure_utc(session_row.expires_at) - now).total_seconds()) + 1
+            )
+            raise RateLimitError(
+                f"Session AI question limit ({effective_limits.max_ai_questions}) reached. "
+                "Use Retrieval-Only Excerpts or reset your session to start fresh.",
+                retry_after_seconds=remaining_ttl,
+            )
+
+        allowed_turn, retry_after = rate_limiter.check_and_record(
+            f"chat_turn:{session_id}",
+            limit=effective_limits.max_ai_questions,
+            window_seconds=settings.llm_rate_limit_window_seconds,
+        )
+        if not allowed_turn:
+            raise RateLimitError(
+                "Session chat turn quota reached. Please retry later.",
+                retry_after_seconds=retry_after,
+            )
 
         if payload.conversation_id is not None:
             conv = db.scalar(
@@ -588,6 +600,7 @@ def _execute_grounded_chat_locked(
     effective_model_name = llm_provider.model_name
     attempt_is_retry = False
     attempt_is_repair = False
+    session_question_counted = False
 
     while provider_invocations < max_attempts:
         validate_serialized_prompt_budget(
@@ -599,6 +612,12 @@ def _execute_grounded_chat_locked(
         )
 
         with session_factory() as db:
+            locked_session = db.scalar(
+                select(SessionRecord).where(SessionRecord.id == session_id).with_for_update()
+            )
+            now = utc_now()
+            if locked_session is None or ensure_utc(locked_session.expires_at) <= now:
+                raise UnauthorizedError("Session expired or invalid before generation step.")
             _revalidate_turn_authorization(
                 db,
                 session_id=session_id,
@@ -608,6 +627,18 @@ def _execute_grounded_chat_locked(
                 expected_embedding_model=embedding_provider.model_name,
                 expected_embedding_version=embedding_provider.model_version,
             )
+            if not session_question_counted:
+                if locked_session.ai_questions_used >= effective_limits.max_ai_questions:
+                    remaining_ttl = max(
+                        1, int((ensure_utc(locked_session.expires_at) - now).total_seconds()) + 1
+                    )
+                    raise RateLimitError(
+                        f"Session AI question limit ({effective_limits.max_ai_questions}) reached.",
+                        retry_after_seconds=remaining_ttl,
+                    )
+                locked_session.ai_questions_used += 1
+                db.commit()
+                session_question_counted = True
 
         if is_external_provider:
             allowed_global, global_retry_after = rate_limiter.check_and_record(
@@ -623,6 +654,19 @@ def _execute_grounded_chat_locked(
                 if payload.allow_retrieval_fallback:
                     break
                 raise last_error
+            try:
+                consume_persistent_global_budget(
+                    session_factory,
+                    budget_key="global:outbound_llm",
+                    limit=settings.llm_server_outbound_limit,
+                    window_seconds=settings.llm_rate_limit_window_seconds,
+                    error_message="Server outbound AI request budget exhausted.",
+                )
+            except RateLimitError as budget_exc:
+                last_error = budget_exc  # type: ignore[assignment]
+                if payload.allow_retrieval_fallback:
+                    break
+                raise
             external_http_attempts += 1
         else:
             fake_invocations += 1

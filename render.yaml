@@ -63,6 +63,28 @@ services:
         value: "300"
       - key: PUBLIC_DEMO_ONLY_MODE
         value: "true"
+      - key: PERSONAL_WORKSPACE_ENABLED
+        value: "false"
+      - key: PERSONAL_MAX_DOCUMENTS_PER_SESSION
+        value: "2"
+      - key: PERSONAL_MAX_UPLOAD_BYTES
+        value: "2097152"
+      - key: PERSONAL_MAX_SESSION_STORAGE_BYTES
+        value: "4194304"
+      - key: PERSONAL_MAX_PDF_PAGES
+        value: "20"
+      - key: PERSONAL_MAX_CHUNKS_PER_DOC
+        value: "40"
+      - key: PERSONAL_SESSION_TTL_SECONDS
+        value: "7200"
+      - key: PERSONAL_CHAT_TURN_LIMIT
+        value: "5"
+      - key: GLOBAL_BUDGET_WINDOW_SECONDS
+        value: "3600"
+      - key: GLOBAL_MAX_PERSONAL_SESSIONS_PER_WINDOW
+        value: "20"
+      - key: GLOBAL_MAX_INGESTIONS_PER_WINDOW
+        value: "30"
       - key: DATABASE_URL
         sync: false
       - key: DB_CONNECT_TIMEOUT_SECONDS

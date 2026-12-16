@@ -4,13 +4,14 @@ import hashlib
 import hmac
 import secrets
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 from uuid import UUID
 
 from fastapi import Depends, Request, Response
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from backend.app.core.config import Settings
+from backend.app.core.config import Settings, resolve_session_limits
 from backend.app.core.errors import ForbiddenError, UnauthorizedError
 from backend.app.rag.bm25 import SessionBM25Cache
 from backend.app.storage.database import get_db
@@ -50,12 +51,14 @@ def set_session_cookies(
     raw_token: str,
     csrf_token: str,
     settings: Settings,
+    max_age_seconds: int | None = None,
 ) -> None:
     """Attach HttpOnly session cookie and readable CSRF double-submit cookie."""
+    ttl = max_age_seconds if max_age_seconds is not None else settings.session_ttl_seconds
     response.set_cookie(
         key=settings.session_cookie_name,
         value=raw_token,
-        max_age=settings.session_ttl_seconds,
+        max_age=ttl,
         httponly=True,
         secure=settings.session_cookie_secure,
         samesite=settings.session_cookie_samesite,
@@ -64,7 +67,7 @@ def set_session_cookies(
     response.set_cookie(
         key=settings.session_csrf_cookie_name,
         value=csrf_token,
-        max_age=settings.session_ttl_seconds,
+        max_age=ttl,
         httponly=False,
         secure=settings.session_cookie_secure,
         samesite=settings.session_cookie_samesite,
@@ -192,14 +195,22 @@ def recover_stale_documents(
     return int(parse_res.rowcount or 0) + index_count
 
 
-def create_new_session(db: Session, settings: Settings) -> tuple[SessionRecord, str]:
-    """Create and persist a new anonymous session, returning (record, raw_token)."""
+def create_new_session(
+    db: Session,
+    settings: Settings,
+    *,
+    mode: Literal["demo", "personal"] = "demo",
+) -> tuple[SessionRecord, str]:
+    """Create and persist an anonymous session with immutable mode; return (record, raw_token)."""
     raw_token, csrf_token = generate_session_credentials()
     now = utc_now()
-    expires_at = now + timedelta(seconds=settings.session_ttl_seconds)
+    limits = resolve_session_limits(settings, mode)
+    expires_at = now + timedelta(seconds=limits.ttl_seconds)
     record = SessionRecord(
         token_hash=hash_session_token(raw_token, settings.effective_session_secret),
         csrf_token=csrf_token,
+        mode=mode,
+        ai_questions_used=0,
         created_at=now,
         expires_at=expires_at,
         last_seen_at=now,

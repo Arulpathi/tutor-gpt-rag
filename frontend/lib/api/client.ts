@@ -16,7 +16,9 @@ import type {
   RetrievalSearchRequest,
   RetrievalSearchResponse,
   SessionDeleteResponse,
+  SessionMode,
   SessionResponse,
+  WorkspaceCapabilitiesResponse,
 } from "./types";
 
 export class ApiClientError extends Error {
@@ -68,10 +70,19 @@ export function mapFriendlyErrorMessage(err: unknown): string {
     case "UNSUPPORTED_MEDIA_TYPE":
       return "Only valid PDF files (.pdf with %PDF header) are accepted.";
     case "PAYLOAD_TOO_LARGE":
-      return "File exceeds the 10 MB upload size limit.";
+      return err.message || "File exceeds the allowed upload size limit.";
     case "STORAGE_QUOTA_EXCEEDED":
+    case "SESSION_STORAGE_QUOTA_EXCEEDED":
     case "DOCUMENT_QUOTA_EXCEEDED":
-      return "Session limit reached (5 active documents or 25 MB max). Delete an existing document first.";
+    case "PAGE_LIMIT_EXCEEDED":
+    case "CHUNK_LIMIT_EXCEEDED":
+      return err.message || "Session document limit reached. Delete an unused PDF first.";
+    case "INGESTION_BUSY":
+      return "The document processor is busy with another PDF right now. Wait a few seconds and click retry.";
+    case "PERSONAL_WORKSPACE_DISABLED":
+      return "Personal PDF workspaces are currently disabled on this server. Try Explore Demo instead.";
+    case "PUBLIC_SYNTHETIC_DEMO_ONLY":
+      return "Demo sessions accept sample PDFs only. Reset your session and choose Study My Documents to upload your own PDFs.";
     case "CONVERSATION_QUOTA_EXCEEDED":
       return "Maximum conversation limit reached for this session. Delete an old conversation to create a new one.";
     case "CONVERSATION_MESSAGE_LIMIT_REACHED":
@@ -163,8 +174,17 @@ export const apiClient = {
     return requestJson<ReadinessResponse>("/api/health", { method: "GET" });
   },
 
-  async createSession(): Promise<SessionResponse> {
-    const data = await requestJson<SessionResponse>("/api/v1/sessions", { method: "POST" });
+  async getCapabilities(): Promise<WorkspaceCapabilitiesResponse> {
+    return requestJson<WorkspaceCapabilitiesResponse>("/api/v1/sessions/capabilities", {
+      method: "GET",
+    });
+  },
+
+  async createSession(mode?: SessionMode): Promise<SessionResponse> {
+    const data = await requestJson<SessionResponse>("/api/v1/sessions", {
+      method: "POST",
+      ...(mode ? { body: JSON.stringify({ mode }) } : {}),
+    });
     setInMemoryCsrfToken(data.csrf_token);
     return data;
   },

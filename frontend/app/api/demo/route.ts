@@ -429,7 +429,12 @@ export async function POST(request: NextRequest) {
 
       const sessRes = await fetch(`${backendBase}/api/v1/sessions`, {
         method: "POST",
-        headers: backendServiceHeaders({ origin, "sec-fetch-site": "same-origin" }),
+        headers: backendServiceHeaders({
+          origin,
+          "sec-fetch-site": "same-origin",
+          "content-type": "application/json",
+        }),
+        body: JSON.stringify({ mode: "demo" }),
         redirect: "manual",
         cache: "no-store",
         signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
@@ -452,6 +457,15 @@ export async function POST(request: NextRequest) {
       }
       activeSession = (await sessRes.json()) as SessionResponse;
       freshSessionCreated = true;
+    }
+
+    if (activeSession.mode === "personal") {
+      return jsonError(
+        409,
+        "WORKSPACE_MODE_MISMATCH",
+        "Reset your personal workspace before exploring the sample demo.",
+        responseHeaders,
+      );
     }
 
     // Establish Set-Cookie immediately before long-running uploads/indexing whenever a fresh session is minted.
