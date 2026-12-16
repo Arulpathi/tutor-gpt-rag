@@ -7,6 +7,10 @@ from collections.abc import Sequence
 from datetime import datetime
 from uuid import UUID
 
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, sessionmaker
+
+from backend.app.core.config import Settings, resolve_session_limits
 from backend.app.core.errors import (
     ConflictError,
     NotFoundError,
@@ -14,8 +18,18 @@ from backend.app.core.errors import (
     UnauthorizedError,
     UnprocessableEntityError,
 )
+from backend.app.core.rate_limit import SlidingWindowRateLimiter
 from backend.app.core.security import ensure_utc
 from backend.app.providers.embeddings import EmbeddingProvider
+from backend.app.providers.llm import (
+    LLMGenerationRequest,
+    LLMGenerationResponse,
+    LLMMessage,
+    LLMProvider,
+    LLMProviderError,
+    ProviderStructuredOutputError,
+    get_model_capabilities,
+)
 from backend.app.rag.bm25 import SessionBM25Cache
 from backend.app.rag.citation_verifier import (
     validate_structured_json,
@@ -26,33 +40,18 @@ from backend.app.rag.context_budget import (
     build_bounded_context,
     validate_serialized_prompt_budget,
 )
+from backend.app.rag.prompting import (
+    ANSWER_JSON_SCHEMA,
+    SYSTEM_GROUNDING_PROMPT,
+    build_grounded_messages,
+    build_json_repair_messages,
+)
 from backend.app.rag.retrieval_service import execute_retrieval_search
 from backend.app.schemas.conversations import (
     ChatAnswerSegment,
     ChatRequest,
     ChatResponse,
     VerifiedCitation,
-)
-from backend.app.storage.vector_store import VectorStore
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session, sessionmaker
-
-from backend.app.core.config import Settings, resolve_session_limits
-from backend.app.core.rate_limit import SlidingWindowRateLimiter
-from backend.app.providers.llm import (
-    LLMGenerationRequest,
-    LLMGenerationResponse,
-    LLMMessage,
-    LLMProvider,
-    LLMProviderError,
-    ProviderStructuredOutputError,
-    get_model_capabilities,
-)
-from backend.app.rag.prompting import (
-    ANSWER_JSON_SCHEMA,
-    SYSTEM_GROUNDING_PROMPT,
-    build_grounded_messages,
-    build_json_repair_messages,
 )
 from backend.app.storage.budgets import consume_persistent_llm_budgets_in_tx
 from backend.app.storage.models import (
@@ -63,6 +62,7 @@ from backend.app.storage.models import (
     SessionRecord,
     utc_now,
 )
+from backend.app.storage.vector_store import VectorStore
 
 _FOLLOWUP_TRIGGER_RE = re.compile(
     r"\b(it|its|they|them|their|that|this|those|these|above|previous|"

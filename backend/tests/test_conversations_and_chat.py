@@ -7,8 +7,6 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import httpx
-from backend.app.storage.database import Base
-from backend.tests.pdf_fixtures import make_digital_pdf_bytes
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -22,12 +20,14 @@ from backend.app.providers.llm import (
 )
 from backend.app.rag import chat_service as chat_service_mod
 from backend.app.rag import citation_verifier as citation_verifier_mod
+from backend.app.storage.database import Base
 from backend.app.storage.models import (
     ConversationMessageRecord,
     ConversationRecord,
     SessionRecord,
     utc_now,
 )
+from backend.tests.pdf_fixtures import make_digital_pdf_bytes
 
 
 def _build_chat_app(tmp_path: Path, **overrides: object):

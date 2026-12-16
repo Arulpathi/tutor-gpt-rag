@@ -4,18 +4,18 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from fastapi.testclient import TestClient
+
+from backend.app.core.config import Settings
 from backend.app.core.security import ensure_utc
+from backend.app.main import create_app
+from backend.app.providers.llm import LLMGenerationRequest, LLMGenerationResponse, LLMProvider
 from backend.app.storage.database import Base
 from backend.tests.pdf_fixtures import (
     make_digital_pdf_bytes,
     make_encrypted_pdf_bytes,
     make_image_only_pdf_bytes,
 )
-from fastapi.testclient import TestClient
-
-from backend.app.core.config import Settings
-from backend.app.main import create_app
-from backend.app.providers.llm import LLMGenerationRequest, LLMGenerationResponse, LLMProvider
 
 
 def _build_p4_app(tmp_path: Path, **overrides: object):

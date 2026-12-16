@@ -12,9 +12,9 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 import httpx
-from backend.app.core.errors import AppError
 
 from backend.app.core.config import Settings
+from backend.app.core.errors import AppError
 
 logger = logging.getLogger(__name__)
 
