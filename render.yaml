@@ -1,0 +1,113 @@
+# Render Free Docker Web Service Blueprint (Cardless Fallback Backend)
+# Configure `sync: false` secrets strictly inside the Render Dashboard — NEVER commit real values.
+# NOTE: Match Render region to your Neon database region when available.
+# Free tier constraints: 512 MB RAM, 0.1 CPU, spins down after 15 minutes of inactivity (~50-90s cold start).
+
+services:
+  - type: web
+    name: tutorgpt-backend
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: false
+    envVars:
+      - key: PORT
+        value: "10000"
+      - key: APP_NAME
+        value: TutorGPT
+      - key: APP_ENV
+        value: production
+      - key: APP_VERSION
+        value: "0.4.0"
+      - key: LOG_LEVEL
+        value: INFO
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: SESSION_SECRET
+        sync: false
+      - key: SESSION_COOKIE_NAME
+        value: tutorgpt_session
+      - key: SESSION_COOKIE_SECURE
+        value: "true"
+      - key: SESSION_COOKIE_SAMESITE
+        value: lax
+      - key: SESSION_TTL_SECONDS
+        value: "86400"
+      - key: REQUIRE_PROXY_SHARED_SECRET
+        value: "true"
+      - key: PROXY_SHARED_SECRET
+        sync: false
+      - key: MAX_UPLOAD_BYTES
+        value: "4194304"
+      - key: MAX_MULTIPART_OVERHEAD_BYTES
+        value: "262144"
+      - key: MAX_DOCUMENTS_PER_SESSION
+        value: "5"
+      - key: MAX_SESSION_STORAGE_BYTES
+        value: "26214400"
+      - key: MAX_PDF_PAGES
+        value: "100"
+      - key: MAX_CONCURRENT_INGESTIONS
+        value: "1"
+      - key: MAX_CONCURRENT_INDEXING
+        value: "1"
+      - key: PARSER_TIMEOUT_SECONDS
+        value: "60"
+      - key: INDEXING_TIMEOUT_SECONDS
+        value: "120"
+      - key: STALE_PROCESSING_TIMEOUT_SECONDS
+        value: "180"
+      - key: SESSION_CLEANUP_INTERVAL_SECONDS
+        value: "300"
+      - key: PUBLIC_DEMO_ONLY_MODE
+        value: "true"
+      - key: DATABASE_URL
+        sync: false
+      - key: DB_CONNECT_TIMEOUT_SECONDS
+        value: "5"
+      - key: READINESS_CHECK_DB
+        value: "true"
+      - key: VECTOR_STORE_PROVIDER
+        value: pgvector
+      - key: PGVECTOR_TIMEOUT_SECONDS
+        value: "15.0"
+      - key: RETRIEVAL_TIMEOUT_SECONDS
+        value: "15.0"
+      - key: READINESS_CHECK_QDRANT
+        value: "false"
+      - key: EMBEDDING_PROVIDER
+        value: fastembed
+      - key: EMBEDDING_MODEL
+        value: BAAI/bge-small-en-v1.5
+      - key: EMBEDDING_MODEL_REVISION
+        value: 5c38ec7c405ec4b44b94cc5a9bb96e735b38267a
+      - key: EMBEDDING_ONNX_REVISION
+        value: aa8f8b060edb00e03bfdd08813a2949946c8ba55
+      - key: EMBEDDING_DIMENSIONS
+        value: "384"
+      - key: EMBEDDING_BATCH_SIZE
+        value: "8"
+      - key: LLM_PROVIDER
+        value: groq
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-20b
+      - key: GROQ_TEMPERATURE
+        value: "0.1"
+      - key: GROQ_MAX_OUTPUT_TOKENS
+        value: "1200"
+      - key: GROQ_TIMEOUT_SECONDS
+        value: "15.0"
+      - key: GROQ_MAX_RETRIES
+        value: "1"
+      - key: LLM_MAX_CONCURRENT_REQUESTS
+        value: "2"
+      - key: LLM_SESSION_CHAT_TURN_LIMIT
+        value: "20"
+      - key: LLM_SERVER_OUTBOUND_LIMIT
+        value: "120"
+      - key: LLM_RATE_LIMIT_WINDOW_SECONDS
+        value: "3600"

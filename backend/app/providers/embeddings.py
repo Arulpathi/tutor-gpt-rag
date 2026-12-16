@@ -98,6 +98,7 @@ class FastEmbedEmbeddingProvider(EmbeddingProvider):
         max_input_tokens: int = 512,
         query_prefix: str = "Represent this sentence for searching relevant passages: ",
         cache_dir: str | None = None,
+        threads: int | None = 1,
     ) -> None:
         self.model_name = model_name
         self.model_version = model_version
@@ -108,6 +109,7 @@ class FastEmbedEmbeddingProvider(EmbeddingProvider):
         self.max_input_tokens = max_input_tokens
         self.query_prefix = query_prefix
         self.cache_dir = cache_dir
+        self.threads = threads
         self._lock = threading.Lock()
         self._embedder: object | None = None
 
@@ -121,15 +123,26 @@ class FastEmbedEmbeddingProvider(EmbeddingProvider):
                 kwargs: dict[str, object] = {"model_name": self.model_name}
                 if self.cache_dir:
                     kwargs["cache_dir"] = self.cache_dir
+                if self.threads is not None:
+                    kwargs["threads"] = self.threads
                 if self.onnx_repo and self.onnx_revision:
                     from huggingface_hub import snapshot_download
 
-                    pinned_dir = snapshot_download(
-                        repo_id=self.onnx_repo,
-                        revision=self.onnx_revision,
-                        cache_dir=self.cache_dir,
-                        token=False,
-                    )
+                    try:
+                        pinned_dir = snapshot_download(
+                            repo_id=self.onnx_repo,
+                            revision=self.onnx_revision,
+                            cache_dir=self.cache_dir,
+                            token=False,
+                            local_files_only=True,
+                        )
+                    except FileNotFoundError:
+                        pinned_dir = snapshot_download(
+                            repo_id=self.onnx_repo,
+                            revision=self.onnx_revision,
+                            cache_dir=self.cache_dir,
+                            token=False,
+                        )
                     kwargs["specific_model_path"] = pinned_dir
                     kwargs["local_files_only"] = True
                 self._embedder = TextEmbedding(**kwargs)

@@ -1,25 +1,19 @@
 """Qdrant vector store abstraction with compatibility validation and payload filtering."""
 
+from __future__ import annotations
+
 import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 from uuid import NAMESPACE_URL, UUID, uuid5
 
-from qdrant_client import QdrantClient
-from qdrant_client.models import (
-    Distance,
-    FieldCondition,
-    Filter,
-    FilterSelector,
-    MatchAny,
-    MatchValue,
-    PayloadSchemaType,
-    PointStruct,
-    VectorParams,
-)
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
+
+if TYPE_CHECKING:
+    from qdrant_client import QdrantClient
+    from qdrant_client.models import Filter
 
 from backend.app.core.config import Settings
 from backend.app.core.errors import ConfigurationError, DependencyUnavailableError
@@ -135,6 +129,8 @@ class QdrantVectorStore:
             return self._client
         with self._lock:
             if self._client is None:
+                from qdrant_client import QdrantClient
+
                 if self.mode == "memory":
                     self._client = QdrantClient(location=":memory:")
                 else:
@@ -153,6 +149,8 @@ class QdrantVectorStore:
         with self._lock:
             if self._collection_verified:
                 return
+            from qdrant_client.models import Distance, PayloadSchemaType, VectorParams
+
             client = self._get_client()
             try:
                 exists = client.collection_exists(self.collection_name)
@@ -227,6 +225,8 @@ class QdrantVectorStore:
             return 0
         if cancel_check is not None and cancel_check():
             return 0
+        from qdrant_client.models import PointStruct
+
         self.ensure_collection_ready()
         client = self._get_client()
 
@@ -282,6 +282,8 @@ class QdrantVectorStore:
         """Search Qdrant strictly scoped to session_id, allowed documents, and model version."""
         if not allowed_document_ids or limit <= 0:
             return []
+
+        from qdrant_client.models import FieldCondition, Filter, MatchAny, MatchValue
 
         self.ensure_collection_ready()
         client = self._get_client()
@@ -348,6 +350,8 @@ class QdrantVectorStore:
         collection_name: str | None = None,
     ) -> None:
         """Delete vectors matching (session_id, document_id) and optional generation."""
+        from qdrant_client.models import FieldCondition, Filter, MatchValue
+
         must_conditions: list[FieldCondition] = [
             FieldCondition(key="session_id", match=MatchValue(value=str(session_id))),
             FieldCondition(key="document_id", match=MatchValue(value=str(document_id))),
@@ -371,6 +375,8 @@ class QdrantVectorStore:
         collection_name: str | None = None,
     ) -> None:
         """Delete all vectors belonging to session_id."""
+        from qdrant_client.models import FieldCondition, Filter, MatchValue
+
         self._delete_by_filter(
             Filter(
                 must=[FieldCondition(key="session_id", match=MatchValue(value=str(session_id)))]
@@ -379,6 +385,8 @@ class QdrantVectorStore:
         )
 
     def _delete_by_filter(self, qdrant_filter: Filter, *, collection_name: str) -> None:
+        from qdrant_client.models import FilterSelector
+
         client = self._get_client()
         try:
             if not client.collection_exists(collection_name):

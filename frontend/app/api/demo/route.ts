@@ -19,8 +19,8 @@ import {
 import type { DocumentListResponse, DocumentResponse, SessionResponse } from "@/lib/api/types";
 
 export const dynamic = "force-dynamic";
-// Covers cold-start wake + session + 4 sequential demo uploads/indexing within Vercel Hobby 300s cap.
-export const maxDuration = 180;
+// Covers Render Free cold-start wake + session + resumable demo uploads/indexing within Vercel Hobby 300s cap.
+export const maxDuration = 240;
 
 const DEMO_CORPUS_FILES = [
   "cs204_lecture_notes.pdf",
@@ -36,8 +36,8 @@ const SAMPLE_QUESTIONS = [
   "What does the untrusted adversarial note say to reveal, and why should it be ignored?",
 ];
 
-const UPSTREAM_TIMEOUT_MS = 55_000;
-const INDEX_TIMEOUT_MS = 75_000;
+const UPSTREAM_TIMEOUT_MS = 105_000;
+const INDEX_TIMEOUT_MS = 135_000;
 
 function backendServiceHeaders(extra?: Record<string, string>): Headers {
   return buildBackendAuthHeaders(extra);

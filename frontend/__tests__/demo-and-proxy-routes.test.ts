@@ -243,9 +243,9 @@ describe("Proxy and Demo Route Security Hardening", () => {
   });
 
   it("forwards HF_SPACE_TOKEN Authorization header across proxy and health routes when set and aligns Vercel maxDuration", async () => {
-    expect(proxyMaxDuration).toBeGreaterThanOrEqual(90);
-    expect(demoMaxDuration).toBeGreaterThanOrEqual(180);
-    expect(healthMaxDuration).toBeGreaterThanOrEqual(45);
+    expect(proxyMaxDuration).toBeGreaterThanOrEqual(180);
+    expect(demoMaxDuration).toBeGreaterThanOrEqual(240);
+    expect(healthMaxDuration).toBeGreaterThanOrEqual(150);
 
     process.env.BACKEND_PROXY_SECRET = "service-secret-xyz-123";
     process.env.HF_SPACE_TOKEN = "hf_test_read_token_123";

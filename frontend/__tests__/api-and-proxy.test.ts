@@ -101,9 +101,9 @@ describe("Proxy allowlist and API error mapping", () => {
 
     expect(
       resolveUpstreamTimeoutMs("POST", ["documents", "11111111-1111-4111-8111-111111111111", "index"]),
-    ).toBe(75_000);
-    expect(resolveUpstreamTimeoutMs("POST", ["documents"])).toBe(55_000);
-    expect(resolveUpstreamTimeoutMs("POST", ["chat"])).toBe(55_000);
-    expect(resolveUpstreamTimeoutMs("POST", ["sessions"])).toBe(25_000);
+    ).toBe(135_000);
+    expect(resolveUpstreamTimeoutMs("POST", ["documents"])).toBe(115_000);
+    expect(resolveUpstreamTimeoutMs("POST", ["chat"])).toBe(115_000);
+    expect(resolveUpstreamTimeoutMs("POST", ["sessions"])).toBe(95_000);
   });
 });
