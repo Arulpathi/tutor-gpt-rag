@@ -268,11 +268,14 @@ def get_current_session(
     bearer_token = _extract_bearer_token(request)
     cookie_token = request.cookies.get(settings.session_cookie_name)
 
+    # Prefer HttpOnly cookie session when present so gateway Authorization headers
+    # (e.g., private Hugging Face Space tokens) cannot override browser cookie auth.
     using_cookie = False
-    raw_token = bearer_token
-    if raw_token is None and cookie_token:
+    if cookie_token:
         raw_token = cookie_token
         using_cookie = True
+    else:
+        raw_token = bearer_token
 
     if not raw_token:
         raise UnauthorizedError("Valid session credentials are required.")
@@ -289,7 +292,7 @@ def get_current_session(
             db,
             session_id=expired_id,
             document_id=None,
-            collection_name=settings.qdrant_collection,
+            collection_name=settings.vector_collection_name,
             reason="session_expired",
         )
         db.delete(session)

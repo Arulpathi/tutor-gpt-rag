@@ -10,6 +10,7 @@ export async function GET() {
     const upstream = await fetch(`${baseUrl}/ready`, {
       method: "GET",
       headers: buildBackendAuthHeaders(),
+      redirect: "manual",
       cache: "no-store",
       signal: AbortSignal.timeout(35_000),
     });

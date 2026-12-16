@@ -3,6 +3,7 @@
 import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from typing import Protocol, runtime_checkable
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from qdrant_client import QdrantClient
@@ -17,9 +18,12 @@ from qdrant_client.models import (
     PointStruct,
     VectorParams,
 )
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session, sessionmaker
 
 from backend.app.core.config import Settings
 from backend.app.core.errors import ConfigurationError, DependencyUnavailableError
+from backend.app.storage.database import build_db_engine, build_session_factory
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +54,56 @@ class VectorSearchHit:
 def stable_point_id(chunk_id: UUID, *, indexing_generation: int = 1) -> str:
     """Derive deterministic generation-scoped UUID point ID from canonical chunk UUID."""
     return str(uuid5(NAMESPACE_URL, f"tutorgpt:chunk:{chunk_id}:gen:{indexing_generation}"))
+
+
+@runtime_checkable
+class VectorStore(Protocol):
+    """Unified vector-storage interface shared by Qdrant and PostgreSQL pgvector adapters."""
+
+    collection_name: str
+    dimensions: int
+
+    def ensure_collection_ready(self) -> None: ...
+
+    def upsert_document_chunks(
+        self,
+        chunks: Sequence[VectorChunkPoint],
+        *,
+        embedding_model: str,
+        embedding_version: str,
+        batch_size: int = 16,
+        cancel_check: Callable[[], bool] | None = None,
+    ) -> int: ...
+
+    def search(
+        self,
+        *,
+        query_vector: Sequence[float],
+        session_id: UUID,
+        allowed_document_ids: Sequence[UUID],
+        embedding_model: str | None = None,
+        embedding_version: str | None = None,
+        limit: int = 20,
+        timeout_seconds: float | None = None,
+    ) -> list[VectorSearchHit]: ...
+
+    def delete_document_vectors(
+        self,
+        *,
+        session_id: UUID,
+        document_id: UUID,
+        indexing_generation: int | None = None,
+        collection_name: str | None = None,
+    ) -> None: ...
+
+    def delete_session_vectors(
+        self,
+        *,
+        session_id: UUID,
+        collection_name: str | None = None,
+    ) -> None: ...
+
+    def close(self) -> None: ...
 
 
 class QdrantVectorStore:
@@ -346,8 +400,27 @@ class QdrantVectorStore:
                 pass
 
 
-def build_vector_store(settings: Settings) -> QdrantVectorStore:
-    """Create configured QdrantVectorStore without opening network sockets on import."""
+def build_vector_store(
+    settings: Settings,
+    *,
+    db_engine: Engine | None = None,
+    session_factory: sessionmaker[Session] | None = None,
+) -> VectorStore:
+    """Create configured VectorStore (qdrant or pgvector) without network sockets on import."""
+    if settings.vector_store_provider == "pgvector":
+        from backend.app.storage.pgvector_store import PgVectorStore
+
+        owns_engine = db_engine is None
+        engine = db_engine or build_db_engine(settings)
+        factory = session_factory or build_session_factory(engine)
+        return PgVectorStore(
+            db_engine=engine,
+            session_factory=factory,
+            dimensions=settings.embedding_dimensions,
+            timeout_seconds=settings.pgvector_timeout_seconds,
+            owns_engine=owns_engine,
+        )
+
     return QdrantVectorStore(
         mode=settings.qdrant_mode,
         url=settings.qdrant_url,

@@ -60,7 +60,7 @@ from backend.app.storage.models import (
     SessionRecord,
     utc_now,
 )
-from backend.app.storage.vector_store import QdrantVectorStore
+from backend.app.storage.vector_store import VectorStore
 
 _FOLLOWUP_TRIGGER_RE = re.compile(
     r"\b(it|its|they|them|their|that|this|those|these|above|previous|"
@@ -326,7 +326,7 @@ def execute_grounded_chat(
     payload: ChatRequest,
     settings: Settings,
     embedding_provider: EmbeddingProvider,
-    vector_store: QdrantVectorStore,
+    vector_store: VectorStore,
     bm25_cache: SessionBM25Cache,
     llm_provider: LLMProvider,
     rate_limiter: SlidingWindowRateLimiter,
@@ -389,7 +389,7 @@ def _execute_grounded_chat_locked(
     is_external_provider: bool,
     settings: Settings,
     embedding_provider: EmbeddingProvider,
-    vector_store: QdrantVectorStore,
+    vector_store: VectorStore,
     bm25_cache: SessionBM25Cache,
     llm_provider: LLMProvider,
     rate_limiter: SlidingWindowRateLimiter,

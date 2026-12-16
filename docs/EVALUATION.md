@@ -26,6 +26,18 @@ Runtime: `Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.41`, Python
 | **`held_out`** | `bm25` | 12 / 2 | 0.917 | 1.000 | 1.000 | 0.917 | 0.217 | 0.958 | 1.000 | 2.96 | 4.11 | 0 |
 | **`held_out`** | **`hybrid`** | 12 / 2 | **0.958** | 0.958 | 1.000 | **1.000** | 0.217 | **1.000** | 1.000 | 19.48 | 23.99 | 0 |
 
+### 3. Vector Adapter Equivalence (`QdrantVectorStore` vs. Production `PgVectorStore`)
+
+Evaluated across the full `28`-query synthetic benchmark (`24` answerable / `4` unanswerable, `FastEmbed` `BAAI/bge-small-en-v1.5`, `4` PDFs / `11` chunks) in GitHub Actions PostgreSQL 16 + `pgvector` CI (`49744698231`, `Cold-Start: 231.22 ms`, `Indexing: 1901.14 ms` / `5.79 chunks/s`, **`0` session isolation violations**), alongside exact `pytest` equivalence assertion (`test_fastembed_retrieval_equivalence_qdrant_vs_pgvector` comparing `Qdrant` `:memory:` and `PgVectorStore`):
+
+| Backend | Mode | Ans/Unans | R@1 | R@3 | R@5 | P@1 | P@5 | MRR@5 | Hit@5 | p50 (ms) | p95 (ms) | Violations |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`pgvector` (`PostgreSQL 16`)** | `dense` | 24 / 4 | 0.750 | 0.938 | 1.000 | 0.792 | 0.217 | 0.872 | 1.000 | 25.69 | 36.03 | 0 |
+| **`pgvector` (`PostgreSQL 16`)** | `bm25` | 24 / 4 | 0.938 | 1.000 | 1.000 | 0.958 | 0.217 | 0.979 | 1.000 | 5.01 | 10.61 | 0 |
+| **`pgvector` (`PostgreSQL 16`)** | `hybrid` | 24 / 4 | 0.875 | 0.979 | 1.000 | 0.917 | 0.217 | 0.958 | 1.000 | 25.98 | 32.35 | 0 |
+
+All `Recall@1/3/5`, `Precision@1/5`, `MRR@5`, and `Hit@5` values match Qdrant (`Part I §2`) identically (`abs <= 1e-4`), confirming cardless production `PgVectorStore` preserves retrieval quality with zero accuracy degradation.
+
 ---
 
 ## Part II — P1C Grounded Generation Benchmark (`tutorgpt-synthetic-generation-benchmark-v1`)

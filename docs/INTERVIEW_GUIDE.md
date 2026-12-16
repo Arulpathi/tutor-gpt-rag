@@ -12,10 +12,10 @@ Concise architectural explanations, failure modes, and measured tradeoffs for AI
 
 ---
 
-## 2. Why Dual Storage (PostgreSQL + Qdrant) Without 2PC, and Generation-Fenced Outbox Cleanup?
+## 2. Dual Storage & Vector Adapter Pattern (`VectorStore`: Qdrant vs. Production `pgvector`)
 
-- **PostgreSQL** owns sessions, document lifecycles, canonical chunks, conversations, and messages; **Qdrant** owns `384d` cosine vectors with minimal metadata (`session_id`, `document_id`, `indexing_generation`, `embedding_model`, `embedding_version` — zero raw text).
-- **Concurrency Race Prevented in P1B Review:** If Indexing Attempt 1 fails (`generation=1`) and temporarily cannot delete Qdrant vectors, it queues `(doc_id, indexing_generation=1)` in `vector_cleanup_outbox`. When Retry Attempt 2 succeeds (`generation=2`), delayed Attempt 1 cleanup deletes **only** `indexing_generation=1`, leaving Attempt 2 vectors untouched. Moreover, retrieval always finishes with a PostgreSQL query revalidating `SessionRecord.expires_at > now`, `status == "ready"`, active `(embedding_model, embedding_version)`, and `indexing_generation`.
+- **Shared `VectorStore` Protocol (`vector_store.py`, `pgvector_store.py`):** Clean separation lets TutorGPT run **Qdrant (`v1.13.4`)** in local Docker Compose and CI while running **`pgvector` on Neon PostgreSQL Free** in production (`VECTOR_STORE_PROVIDER=pgvector`), preserving exact `384d` cosine similarity, zero raw text in vector tables/payloads, model/revision compatibility checks, and generation fencing (`indexing_generation`).
+- **Why Both?** PostgreSQL owns sessions, document lifecycles, canonical chunks, conversations, and messages. When paired with external **Qdrant**, `vector_cleanup_outbox` solves cross-store retries without 2PC (`generation`-scoped cleanup guarantees Attempt 1 failure retries cannot delete Attempt 2's vectors). When running **`pgvector`** in production (adopted after Qdrant Cloud Free required a payment card and auto-deletes after 4 weeks of inactivity), foreign-key `ON DELETE CASCADE` on `(chunk_id, indexing_generation)` prevents zombie vectors inside the same database transaction while startup readiness validates the `vector` extension and schema compatibility. Every retrieval path still concludes with authoritative PostgreSQL revalidation (`SessionRecord.expires_at > now`, `status == "ready"`, `(embedding_model, embedding_version)`, `indexing_generation`).
 
 ---
 

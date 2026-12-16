@@ -26,7 +26,7 @@ from backend.app.storage.models import (
     SessionRecord,
     utc_now,
 )
-from backend.app.storage.vector_store import QdrantVectorStore, VectorSearchHit
+from backend.app.storage.vector_store import VectorSearchHit, VectorStore
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,7 +207,7 @@ def execute_retrieval_search(
     top_k: int,
     settings: Settings,
     embedding_provider: EmbeddingProvider,
-    vector_store: QdrantVectorStore,
+    vector_store: VectorStore,
     bm25_cache: SessionBM25Cache,
 ) -> RetrievalSearchResponse:
     """Execute dense, bm25, or hybrid retrieval with strict PG ownership revalidation."""
