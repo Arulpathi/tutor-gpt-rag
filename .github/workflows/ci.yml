@@ -323,11 +323,26 @@ jobs:
           assert httpx.post("http://127.0.0.1:8000/api/v1/sessions").status_code == 403
 
           c = httpx.Client(base_url="http://127.0.0.1:3000", timeout=30.0)
-          demo = c.post("/api/demo", headers={"Origin": "http://127.0.0.1:3000"})
+          demo = c.post("/api/demo", json={"phase": "bootstrap"}, headers={"Origin": "http://127.0.0.1:3000"})
           assert demo.status_code == 200, demo.text
+          assert "tutorgpt_session" in c.cookies
           body = demo.json()
-          assert len(body["documents"]) == 4
+          assert body["completed"] is False
           csrf = body["session"]["csrf_token"]
+          for _ in range(12):
+              if body.get("completed"):
+                  break
+              step = c.post(
+                  "/api/demo",
+                  json={"phase": "step"},
+                  headers={"X-CSRF-Token": csrf, "Origin": "http://127.0.0.1:3000"},
+              )
+              assert step.status_code == 200, step.text
+              body = step.json()
+              csrf = body["session"]["csrf_token"]
+          assert body["completed"] is True
+          assert body["ready_count"] == 4
+          assert len(body["documents"]) == 4
 
           srch = c.post(
               "/api/v1/retrieval/search",
