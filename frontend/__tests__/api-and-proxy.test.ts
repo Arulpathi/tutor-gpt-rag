@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { ApiClientError, getInMemoryCsrfToken, mapFriendlyErrorMessage, setInMemoryCsrfToken } from "@/lib/api/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { apiClient, ApiClientError, getInMemoryCsrfToken, mapFriendlyErrorMessage, setInMemoryCsrfToken } from "@/lib/api/client";
 import {
   isAllowedApiPath,
   isLocalInsecureCookieAllowed,
@@ -105,5 +105,80 @@ describe("Proxy allowlist and API error mapping", () => {
     expect(resolveUpstreamTimeoutMs("POST", ["documents"])).toBe(115_000);
     expect(resolveUpstreamTimeoutMs("POST", ["chat"])).toBe(115_000);
     expect(resolveUpstreamTimeoutMs("POST", ["sessions"])).toBe(95_000);
+  });
+
+  describe("progressive demo client orchestration", () => {
+    const originalFetch = globalThis.fetch;
+
+    afterEach(() => {
+      globalThis.fetch = originalFetch;
+      setInMemoryCsrfToken(null);
+      vi.restoreAllMocks();
+    });
+
+    it("bootstraps session CSRF before running bounded steps and retries transient 503 busy responses", async () => {
+      let stepAttempt = 0;
+      const seenPhases: string[] = [];
+      const seenCsrfHeaders: Array<string | null> = [];
+
+      globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as { phase?: string };
+        const hdrs = new Headers(init?.headers);
+        seenPhases.push(parsed.phase ?? "none");
+        seenCsrfHeaders.push(hdrs.get("x-csrf-token"));
+
+        if (parsed.phase === "bootstrap") {
+          return new Response(
+            JSON.stringify({
+              completed: false,
+              phase: "session_ready",
+              ready_count: 0,
+              total_count: 4,
+              already_initialized: false,
+              uploaded_count: 0,
+              indexed_count: 0,
+              documents: [],
+              sample_questions: [],
+              session: { session_id: "s-prog", csrf_token: "csrf-boot" },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+
+        stepAttempt += 1;
+        if (stepAttempt === 1) {
+          return new Response(
+            JSON.stringify({ error_code: "INGESTION_BUSY", message: "Busy" }),
+            { status: 503, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            completed: true,
+            phase: "complete",
+            ready_count: 4,
+            total_count: 4,
+            already_initialized: false,
+            uploaded_count: 1,
+            indexed_count: 1,
+            documents: [],
+            sample_questions: ["Q1"],
+            session: { session_id: "s-prog", csrf_token: "csrf-boot" },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }) as unknown as typeof fetch;
+
+      const observedCounts: number[] = [];
+      const result = await apiClient.initDemo(
+        (state) => observedCounts.push(state.ready_count ?? -1),
+        { retryDelayBaseMs: 5, pollDelayMs: 5 },
+      );
+
+      expect(result.completed).toBe(true);
+      expect(seenPhases).toEqual(["bootstrap", "step", "step"]);
+      expect(seenCsrfHeaders).toEqual([null, "csrf-boot", "csrf-boot"]);
+      expect(observedCounts).toEqual([0, 4]);
+    });
   });
 });

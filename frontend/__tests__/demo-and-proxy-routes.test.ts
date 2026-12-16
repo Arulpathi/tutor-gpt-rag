@@ -166,6 +166,10 @@ describe("Proxy and Demo Route Security Hardening", () => {
       }
       if (url.endsWith("/index")) {
         indexCallCount += 1;
+        const idx = hashes.findIndex((h) => url.includes(h.id));
+        if (idx >= 0) {
+          hashes[idx] = { ...hashes[idx], status: "ready" };
+        }
         return new Response(JSON.stringify({ status: "ready" }), {
           status: 200,
           headers: { "content-type": "application/json" },
@@ -180,7 +184,9 @@ describe("Proxy and Demo Route Security Hardening", () => {
         headers: {
           cookie: "tutorgpt_session=existing-cookie-value",
           "x-csrf-token": "csrf-ok",
+          "content-type": "application/json",
         },
+        body: JSON.stringify({ phase: "all" }),
       });
 
     const [r1, r2] = await Promise.all([demoPost(makeReq()), demoPost(makeReq())]);
@@ -193,6 +199,185 @@ describe("Proxy and Demo Route Security Hardening", () => {
     expect(indexCallCount).toBe(3);
     expect(b1.uploaded_count).toBe(0);
     expect(b1.indexed_count).toBe(3);
+    expect(b1.completed).toBe(true);
+  });
+
+  it("establishes Secure/HttpOnly Set-Cookie on /api/demo immediately before uploads or indexing run", async () => {
+    (process.env as Record<string, string | undefined>).NODE_ENV = "production";
+    delete process.env.ALLOW_INSECURE_LOCAL_COOKIES;
+
+    let uploadCalls = 0;
+    let indexCalls = 0;
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/sessions") && init?.method === "POST") {
+        return new Response(
+          JSON.stringify({
+            session_id: "sess-fresh-boot",
+            csrf_token: "csrf-fresh",
+            expires_at: "2026-12-16T10:00:00Z",
+          }),
+          {
+            status: 201,
+            headers: {
+              "content-type": "application/json",
+              "set-cookie": "tutorgpt_session=boot-tok; HttpOnly; Path=/; SameSite=Lax; Secure",
+            },
+          },
+        );
+      }
+      if (url.endsWith("/api/v1/documents") && init?.method === "GET") {
+        return new Response(JSON.stringify({ items: [], total: 0 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.endsWith("/api/v1/sessions/current")) {
+        return new Response(
+          JSON.stringify({ session_id: "sess-fresh-boot", csrf_token: "csrf-fresh" }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/api/v1/documents") && init?.method === "POST") {
+        uploadCalls += 1;
+        return new Response("{}", { status: 201 });
+      }
+      if (url.endsWith("/index")) {
+        indexCalls += 1;
+        return new Response("{}", { status: 200 });
+      }
+      return new Response("{}", { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const req = new NextRequest("https://tutorgpt.example.com/api/demo", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ phase: "bootstrap" }),
+    });
+
+    const res = await demoPost(req);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("set-cookie")).toContain("tutorgpt_session=boot-tok");
+    expect(res.headers.get("set-cookie")).toContain("Secure");
+    expect(res.headers.get("set-cookie")).toContain("HttpOnly");
+
+    const body = await res.json();
+    expect(body.completed).toBe(false);
+    expect(body.phase).toBe("session_ready");
+    expect(body.ready_count).toBe(0);
+    expect(body.total_count).toBe(4);
+    expect(uploadCalls).toBe(0);
+    expect(indexCalls).toBe(0);
+  });
+
+  it("advances one bounded step per invocation and resumes cleanly after process-local state reset", async () => {
+    const corpusDir = process.env.DEMO_CORPUS_DIR!;
+    const files = [
+      "cs204_lecture_notes.pdf",
+      "cs204_syllabus.pdf",
+      "cs204_benchmark_guide.pdf",
+      "untrusted_injection_sample.pdf",
+    ];
+    const shas = await Promise.all(
+      files.map(async (f) =>
+        createHash("sha256")
+          .update(await fs.readFile(path.join(corpusDir, f)))
+          .digest("hex"),
+      ),
+    );
+
+    // Authoritative backend state starts mid-way: 2 docs ready, 1 parsed, 1 missing
+    const serverDocs = [
+      { id: "d0", filename: files[0], content_sha256: shas[0], status: "ready", chunk_count: 3 },
+      { id: "d1", filename: files[1], content_sha256: shas[1], status: "ready", chunk_count: 3 },
+      { id: "d2", filename: files[2], content_sha256: shas[2], status: "parsed", chunk_count: 3 },
+    ];
+    let sessionMintCalls = 0;
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/sessions") && init?.method === "POST") {
+        sessionMintCalls += 1;
+        return new Response("{}", { status: 201 });
+      }
+      if (url.endsWith("/api/v1/sessions/current")) {
+        return new Response(
+          JSON.stringify({ session_id: "sess-resume", csrf_token: "csrf-resume" }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/api/v1/documents") && init?.method === "GET") {
+        return new Response(JSON.stringify({ items: [...serverDocs], total: serverDocs.length }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.endsWith("/api/v1/documents/d2/index") && init?.method === "POST") {
+        serverDocs[2] = { ...serverDocs[2], status: "ready" };
+        return new Response(JSON.stringify(serverDocs[2]), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.endsWith("/api/v1/documents") && init?.method === "POST") {
+        const added = {
+          id: "d3",
+          filename: files[3],
+          content_sha256: shas[3],
+          status: "parsed",
+          chunk_count: 2,
+        };
+        serverDocs.push(added);
+        return new Response(JSON.stringify(added), {
+          status: 201,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.endsWith("/api/v1/documents/d3/index") && init?.method === "POST") {
+        serverDocs[3] = { ...serverDocs[3], status: "ready" };
+        return new Response(JSON.stringify(serverDocs[3]), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response("{}", { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const makeStepReq = () =>
+      new NextRequest("http://127.0.0.1:3000/api/demo", {
+        method: "POST",
+        headers: {
+          cookie: "tutorgpt_session=existing-resume-cookie",
+          "x-csrf-token": "csrf-resume",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ phase: "step" }),
+      });
+
+    // Step 1: indexes d2 (3/4 ready, still incomplete)
+    const s1 = await (await demoPost(makeStepReq())).json();
+    expect(s1.completed).toBe(false);
+    expect(s1.ready_count).toBe(3);
+    expect(s1.indexed_count).toBe(1);
+    expect(s1.uploaded_count).toBe(0);
+
+    // Wipe process-local Vercel state between invocations to prove backend DB state drives resume
+    resetDemoStateForTests();
+
+    // Step 2: uploads d3 only (bounded step, still 3/4 ready)
+    const s2 = await (await demoPost(makeStepReq())).json();
+    expect(s2.completed).toBe(false);
+    expect(s2.ready_count).toBe(3);
+    expect(s2.uploaded_count).toBe(1);
+    expect(s2.indexed_count).toBe(0);
+
+    // Step 3: indexes d3 -> 4/4 ready -> completed === true
+    const s3 = await (await demoPost(makeStepReq())).json();
+    expect(s3.completed).toBe(true);
+    expect(s3.ready_count).toBe(4);
+    expect(s3.indexed_count).toBe(1);
+    expect(sessionMintCalls).toBe(0);
   });
 
   it("forwards BACKEND_PROXY_SECRET header cleanly to FastAPI without exposing it to callers", async () => {

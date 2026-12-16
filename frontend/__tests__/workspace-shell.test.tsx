@@ -190,4 +190,80 @@ describe("WorkspaceShell deletion, session reset failures, and in-flight isolati
     );
     expect(screen.queryByText(/RRF constant k = 60 is used for fusion/i)).toBeNull();
   });
+
+  it("displays progressive demo progress and offers Resume Synthetic Demo if interrupted mid-init", async () => {
+    vi.spyOn(apiClient, "getCurrentSession").mockRejectedValue(
+      new ApiClientError("No session", { status: 401, errorCode: "UNAUTHORIZED" }),
+    );
+    let attempt = 0;
+    const initSpy = vi
+      .spyOn(apiClient, "initDemo")
+      .mockImplementation(async (onProgress) => {
+        attempt += 1;
+        if (attempt === 1) {
+          onProgress?.({
+            completed: false,
+            phase: "indexing",
+            ready_count: 2,
+            total_count: 4,
+            current_document: { filename: "cs204_benchmark_guide.pdf", status: "parsed" },
+            already_initialized: false,
+            uploaded_count: 0,
+            indexed_count: 0,
+            documents: [],
+            sample_questions: [],
+            session: MOCK_SESSION,
+          });
+          throw new ApiClientError("Temporarily busy", {
+            status: 503,
+            errorCode: "INGESTION_BUSY",
+          });
+        }
+        onProgress?.({
+          completed: true,
+          phase: "complete",
+          ready_count: 4,
+          total_count: 4,
+          current_document: null,
+          already_initialized: false,
+          uploaded_count: 1,
+          indexed_count: 2,
+          documents: [MOCK_DOC],
+          sample_questions: ["What smoothing constant k is used in Reciprocal Rank Fusion?"],
+          session: MOCK_SESSION,
+        });
+        return {
+          completed: true,
+          phase: "complete",
+          ready_count: 4,
+          total_count: 4,
+          already_initialized: false,
+          uploaded_count: 1,
+          indexed_count: 2,
+          documents: [MOCK_DOC],
+          sample_questions: ["What smoothing constant k is used in Reciprocal Rank Fusion?"],
+          session: MOCK_SESSION,
+        };
+      });
+
+    renderWorkspace();
+    const launchBtn = await screen.findByRole("button", { name: /Launch Synthetic Demo/i });
+    fireEvent.click(launchBtn);
+
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        /Demo setup paused \(2\/4 ready\).*click Resume Synthetic Demo/i,
+      ),
+    );
+    // Must NOT enter workspace before all 4 documents are ready
+    expect(screen.queryByRole("heading", { name: "TutorGPT Workspace" })).toBeNull();
+
+    const resumeBtn = screen.getByRole("button", { name: /Resume Synthetic Demo/i });
+    fireEvent.click(resumeBtn);
+
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "TutorGPT Workspace" })).toBeInTheDocument(),
+    );
+    expect(initSpy).toHaveBeenCalledTimes(2);
+  });
 });

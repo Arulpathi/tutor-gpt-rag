@@ -33,7 +33,17 @@ export interface ApiErrorEnvelope {
   request_id?: string;
 }
 
+export type DemoInitPhase = "bootstrap" | "step" | "all";
+
 export interface DemoInitResponse {
+  completed?: boolean;
+  phase?: "session_ready" | "uploading" | "indexing" | "complete";
+  ready_count?: number;
+  total_count?: number;
+  current_document?: {
+    filename: string;
+    status: string;
+  } | null;
   already_initialized: boolean;
   uploaded_count: number;
   indexed_count: number;

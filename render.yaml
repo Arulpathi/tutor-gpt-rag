@@ -1,14 +1,14 @@
 # Render Free Docker Web Service Blueprint (Cardless Fallback Backend)
 # Configure `sync: false` secrets strictly inside the Render Dashboard — NEVER commit real values.
-# NOTE: Match Render region to your Neon database region when available.
-# Free tier constraints: 512 MB RAM, 0.1 CPU, spins down after 15 minutes of inactivity (~50-90s cold start).
+# Aligned to Render `singapore` region to match Neon PostgreSQL Singapore.
+# Free tier constraints: 512 MB RAM, 0.1 CPU, spins down after 15 minutes of inactivity (~70s cold start).
 
 services:
   - type: web
     name: tutorgpt-backend
     runtime: docker
     plan: free
-    region: oregon
+    region: singapore
     dockerfilePath: ./Dockerfile
     healthCheckPath: /health
     autoDeploy: false

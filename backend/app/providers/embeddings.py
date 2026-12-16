@@ -111,6 +111,7 @@ class FastEmbedEmbeddingProvider(EmbeddingProvider):
         self.cache_dir = cache_dir
         self.threads = threads
         self._lock = threading.Lock()
+        self._infer_lock = threading.Lock()
         self._embedder: object | None = None
 
     def _get_embedder(self):
@@ -154,16 +155,19 @@ class FastEmbedEmbeddingProvider(EmbeddingProvider):
         for text in texts:
             validate_token_budget(text, max_tokens=self.max_input_tokens)
         embedder = self._get_embedder()
-        raw_vecs = [
-            vec.tolist() for vec in embedder.passage_embed(list(texts), batch_size=self.batch_size)
-        ]
+        with self._infer_lock:
+            raw_vecs = [
+                vec.tolist()
+                for vec in embedder.passage_embed(list(texts), batch_size=self.batch_size)
+            ]
         return validate_and_normalize_vectors(raw_vecs, expected_dim=self.dimensions)
 
     def embed_query(self, query: str) -> list[float]:
         prefixed = apply_query_prefix(query, self.query_prefix)
         validate_token_budget(prefixed, max_tokens=self.max_input_tokens)
         embedder = self._get_embedder()
-        raw_vecs = [vec.tolist() for vec in embedder.query_embed(prefixed)]
+        with self._infer_lock:
+            raw_vecs = [vec.tolist() for vec in embedder.query_embed(prefixed)]
         validated = validate_and_normalize_vectors(raw_vecs, expected_dim=self.dimensions)
         return validated[0]
 
