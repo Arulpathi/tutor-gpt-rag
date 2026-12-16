@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import {
+  buildBackendAuthHeaders,
   constantTimeEquals,
   extractCookieHeaderValue,
   forwardSetCookieHeaders,
@@ -18,7 +19,8 @@ import {
 import type { DocumentListResponse, DocumentResponse, SessionResponse } from "@/lib/api/types";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+// Covers cold-start wake + session + 4 sequential demo uploads/indexing within Vercel Hobby 300s cap.
+export const maxDuration = 180;
 
 const DEMO_CORPUS_FILES = [
   "cs204_lecture_notes.pdf",
@@ -35,14 +37,10 @@ const SAMPLE_QUESTIONS = [
 ];
 
 const UPSTREAM_TIMEOUT_MS = 55_000;
+const INDEX_TIMEOUT_MS = 75_000;
 
-function backendServiceHeaders(extra?: Record<string, string>): Record<string, string> {
-  const headers: Record<string, string> = { ...(extra ?? {}) };
-  const proxySecret = process.env.BACKEND_PROXY_SECRET?.trim();
-  if (proxySecret) {
-    headers["x-tutorgpt-proxy-secret"] = proxySecret;
-  }
-  return headers;
+function backendServiceHeaders(extra?: Record<string, string>): Headers {
+  return buildBackendAuthHeaders(extra);
 }
 
 function applyNoStoreHeaders(headers: Headers): Headers {
@@ -182,7 +180,7 @@ async function runDemoCorpusInitialization(options: {
           "sec-fetch-site": "same-origin",
         }),
         cache: "no-store",
-        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+        signal: AbortSignal.timeout(INDEX_TIMEOUT_MS),
       });
       if (!idxRes.ok) {
         return {

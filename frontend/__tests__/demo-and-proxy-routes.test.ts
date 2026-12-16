@@ -4,8 +4,9 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { POST as demoPost } from "@/app/api/demo/route";
-import { POST as proxyPost } from "@/app/api/v1/[...path]/route";
+import { POST as demoPost, maxDuration as demoMaxDuration } from "@/app/api/demo/route";
+import { GET as healthGet, maxDuration as healthMaxDuration } from "@/app/api/health/route";
+import { POST as proxyPost, maxDuration as proxyMaxDuration } from "@/app/api/v1/[...path]/route";
 import { resetDemoStateForTests } from "@/lib/demo-state";
 
 describe("Proxy and Demo Route Security Hardening", () => {
@@ -239,5 +240,50 @@ describe("Proxy and Demo Route Security Hardening", () => {
     expect(res.status).toBe(502);
     const body = await res.json();
     expect(body.error_code).toBe("UPSTREAM_RESPONSE_TOO_LARGE");
+  });
+
+  it("forwards HF_SPACE_TOKEN Authorization header across proxy and health routes when set and aligns Vercel maxDuration", async () => {
+    expect(proxyMaxDuration).toBeGreaterThanOrEqual(90);
+    expect(demoMaxDuration).toBeGreaterThanOrEqual(180);
+    expect(healthMaxDuration).toBeGreaterThanOrEqual(45);
+
+    process.env.BACKEND_PROXY_SECRET = "service-secret-xyz-123";
+    process.env.HF_SPACE_TOKEN = "hf_test_read_token_123";
+
+    const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
+      async (input) => {
+      const url = String(input);
+      if (url.endsWith("/ready")) {
+        return new Response(JSON.stringify({ status: "ready" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ session_id: "s1", csrf_token: "tok" }), {
+        status: 201,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const proxyRes = await proxyPost(
+      new NextRequest("https://tutorgpt.example.com/api/v1/sessions", { method: "POST" }),
+      { params: Promise.resolve({ path: ["sessions"] }) },
+    );
+    expect(proxyRes.status).toBe(201);
+    const proxyHeaders = fetchMock.mock.calls[0]?.[1]?.headers as Headers;
+    expect(proxyHeaders.get("authorization")).toBe("Bearer hf_test_read_token_123");
+    expect(proxyHeaders.get("x-tutorgpt-proxy-secret")).toBe("service-secret-xyz-123");
+    expect(proxyRes.headers.get("authorization")).toBeNull();
+
+    const healthRes = await healthGet();
+    expect(healthRes.status).toBe(200);
+    const healthHeaders = fetchMock.mock.calls[1]?.[1]?.headers as Headers;
+    expect(healthHeaders.get("authorization")).toBe("Bearer hf_test_read_token_123");
+
+    delete process.env.HF_SPACE_TOKEN;
+    await healthGet();
+    const openHeaders = fetchMock.mock.calls[2]?.[1]?.headers as Headers;
+    expect(openHeaders.get("authorization")).toBeNull();
   });
 });
