@@ -14,6 +14,7 @@ describe("Proxy allowlist and API error mapping", () => {
   it("allows only documented FastAPI route patterns and rejects traversal", () => {
     expect(isAllowedApiPath(["sessions"])).toBe(true);
     expect(isAllowedApiPath(["sessions", "current"])).toBe(true);
+    expect(isAllowedApiPath(["sessions", "capabilities"])).toBe(true);
     expect(isAllowedApiPath(["documents"])).toBe(true);
     expect(isAllowedApiPath(["documents", "11111111-1111-4111-8111-111111111111", "index"])).toBe(true);
     expect(isAllowedApiPath(["retrieval", "search"])).toBe(true);

@@ -1,5 +1,8 @@
 import type { components } from "./schema";
 
+export type SessionMode = "demo" | "personal";
+export type WorkspaceLimitsSummary = components["schemas"]["WorkspaceLimitsSummary"];
+export type WorkspaceCapabilitiesResponse = components["schemas"]["WorkspaceCapabilitiesResponse"];
 export type SessionResponse = components["schemas"]["SessionResponse"];
 export type SessionDeleteResponse = components["schemas"]["SessionDeleteResponse"];
 export type DocumentResponse = components["schemas"]["DocumentResponse"];

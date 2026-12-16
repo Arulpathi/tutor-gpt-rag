@@ -45,6 +45,9 @@ export interface ChatWorkspaceProps {
   onOpenConsentFromFallback?: () => void;
   onRecreateSession: () => Promise<void>;
   retrievalOnlyResults: RetrievedEvidenceItem[];
+  sessionMode?: "demo" | "personal";
+  aiQuestionsUsed?: number;
+  maxAiQuestions?: number;
 }
 
 function renderStatusBadge(msg: ConversationMessageResponse) {
@@ -84,6 +87,9 @@ export function ChatWorkspace({
   onLoadMoreMessages,
   onInspectCitation,
   onRecreateSession,
+  sessionMode = "demo",
+  aiQuestionsUsed = 0,
+  maxAiQuestions = 20,
 }: ChatWorkspaceProps) {
   const [draft, setDraft] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -152,6 +158,9 @@ export function ChatWorkspace({
             <option value="dense">Dense Only</option>
             <option value="bm25">BM25 Lexical</option>
           </select>
+          <Badge tone={aiQuestionsUsed >= maxAiQuestions ? "warning" : "neutral"}>
+            AI Questions: {aiQuestionsUsed}/{maxAiQuestions}
+          </Badge>
         </div>
 
         <button
@@ -188,15 +197,21 @@ export function ChatWorkspace({
         ) : messages.length === 0 ? (
           <div className="mx-auto max-w-2xl rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
             <div>
-              <h2 className="text-sm font-semibold">Ask grounded questions across indexed PDFs</h2>
+              <h2 className="text-sm font-semibold">
+                {hasReadyDocs
+                  ? "Ask grounded questions across indexed PDFs"
+                  : sessionMode === "personal"
+                    ? "Upload and index a PDF to start studying"
+                    : "Index sample documents to start"}
+              </h2>
               <p className="mt-1 text-xs text-[var(--text-secondary)] leading-relaxed">
-                Every factual answer requires verified citations tied directly to retrieved PDF
-                pages. Questions unsupported by your documents trigger explicit refusal rather than
-                speculation.
+                {hasReadyDocs
+                  ? "Every factual answer requires verified citations tied directly to retrieved PDF pages. Questions unsupported by your documents trigger explicit refusal rather than speculation."
+                  : "Upload a digital PDF in Documents on the left and wait for its status badge to reach ready. Questions and excerpt searches activate automatically once indexing finishes."}
               </p>
             </div>
 
-            {sampleQuestions.length > 0 && (
+            {sessionMode !== "personal" && sampleQuestions.length > 0 && (
               <div className="space-y-2">
                 <span className="text-xs font-medium text-[var(--text-secondary)]">
                   Suggested questions from the synthetic corpus:

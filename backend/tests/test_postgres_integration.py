@@ -259,11 +259,24 @@ def test_postgres_concurrent_quota_and_duplicate_upload_atomicity(tmp_path: Path
             dup_statuses = sorted([d1.result(), d2.result()])
         assert dup_statuses == [201, 409]
 
-        client.delete("/api/v1/sessions/current", headers={"X-CSRF-Token": csrf})
+        with TestClient(app) as cleanup_first:
+            for ck, cv in cookies.items():
+                cleanup_first.cookies.set(ck, cv)
+            assert (
+                cleanup_first.delete(
+                    "/api/v1/sessions/current", headers={"X-CSRF-Token": csrf}
+                ).status_code
+                == 200
+            )
         with TestClient(app_dup) as cleanup_client:
             for ck, cv in cookies_2.items():
                 cleanup_client.cookies.set(ck, cv)
-            cleanup_client.delete("/api/v1/sessions/current", headers={"X-CSRF-Token": csrf_2})
+            assert (
+                cleanup_client.delete(
+                    "/api/v1/sessions/current", headers={"X-CSRF-Token": csrf_2}
+                ).status_code
+                == 200
+            )
 
 
 def test_postgres_and_qdrant_indexing_retrieval_and_outbox_deletion(tmp_path: Path) -> None:
@@ -605,3 +618,75 @@ def test_postgres_concurrent_conversation_creation_and_turn_quotas(tmp_path: Pat
                 cleanup_client.delete_collection(collection_name)
             finally:
                 cleanup_client.close()
+
+
+def test_postgres_persistent_global_budget_and_session_mode_concurrency(tmp_path: Path) -> None:
+    """Verify PostgreSQL FOR UPDATE enforces global ingestion budget across concurrent sessions."""
+    from backend.app.storage.budgets import consume_persistent_global_budget
+
+    assert _PG_URL is not None
+    settings = Settings(
+        app_env="test",
+        database_url=_PG_URL,
+        personal_workspace_enabled=True,
+        global_max_personal_sessions_per_window=20,
+        global_max_ingestions_per_window=2,
+        max_concurrent_ingestions=4,
+        upload_rate_limit=50,
+        session_create_rate_limit=50,
+        temp_upload_dir=str(tmp_path / "pg_p4_budget"),
+    )
+    app = create_app(settings)
+    with app.state.db_engine.begin() as conn:  # type: ignore[attr-defined]
+        conn.exec_driver_sql("DELETE FROM global_budget_windows")
+
+    worker_a = create_app(settings)
+    worker_b = create_app(settings)
+    with (
+        TestClient(app) as c_main,  # type: ignore[arg-type]
+        TestClient(worker_a) as _,  # type: ignore[arg-type]
+        TestClient(worker_b) as _,  # type: ignore[arg-type]
+    ):
+        s_ids: list[str] = []
+
+        def _create_personal(idx: int) -> tuple[int, str | None, str | None]:
+            with TestClient(worker_a if idx % 2 == 0 else worker_b) as wc:  # type: ignore[arg-type]
+                r = wc.post("/api/v1/sessions", json={"mode": "personal"})
+                if r.status_code != 201:
+                    return r.status_code, None, None
+                sid = r.json()["session_id"]
+                csrf = r.json()["csrf_token"]
+                # Verify upload within concurrent 2-slot ingestion budget
+                pdf = make_digital_pdf_bytes([f"PG budget concurrent doc {idx}."])
+                up = wc.post(
+                    "/api/v1/documents",
+                    files={"file": (f"pg_{idx}.pdf", pdf, "application/pdf")},
+                    headers={"X-CSRF-Token": csrf},
+                )
+                wc.delete("/api/v1/sessions/current", headers={"X-CSRF-Token": csrf})
+                return up.status_code, sid, csrf
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            results = list(pool.map(_create_personal, range(3)))
+
+        statuses = sorted(item[0] for item in results)
+        # Exactly 2 uploads succeed against PostgreSQL global budget=2, 3rd hits 429 cleanly
+        assert statuses == [201, 201, 429]
+
+        # Direct helper sanity check across workers
+        from backend.app.core.errors import RateLimitError
+
+        try:
+            consume_persistent_global_budget(
+                app.state.db_session_factory,
+                budget_key="global:ingestions",
+                limit=2,
+                window_seconds=3600,
+                error_message="Exhausted",
+            )
+            raise AssertionError("Expected RateLimitError")
+        except RateLimitError:
+            pass
+        del c_main, s_ids
+    with app.state.db_engine.begin() as conn:  # type: ignore[attr-defined]
+        conn.exec_driver_sql("DELETE FROM global_budget_windows")

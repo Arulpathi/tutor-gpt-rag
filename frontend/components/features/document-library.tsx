@@ -48,17 +48,23 @@ export function DocumentLibrary({
   const [dragActive, setDragActive] = useState(false);
   const [uploadPercent, setUploadPercent] = useState<number | null>(null);
   const [clientError, setClientError] = useState<string | null>(null);
+  const [failedFile, setFailedFile] = useState<File | null>(null);
   const [docPendingDelete, setDocPendingDelete] = useState<DocumentResponse | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
 
   const maxUploadBytes = session?.max_upload_bytes ?? MAX_CLIENT_UPLOAD_BYTES;
+  const maxPdfPages = session?.max_pdf_pages ?? 100;
+  const maxChunksPerDoc = session?.max_chunks_per_doc ?? 600;
+  const isPersonalMode = session?.mode === "personal";
+  const uploadsBlocked = Boolean(session?.public_demo_only || session?.mode === "demo");
 
   const handleSelectedFile = async (file: File | undefined) => {
     if (!file) return;
     setClientError(null);
+    setFailedFile(null);
 
     if (!file.name.toLowerCase().endsWith(".pdf")) {
-      setClientError("Only .pdf files are supported. Scanned images require digital PDF text.");
+      setClientError("Only .pdf files are supported. Scanned images require selectable PDF text.");
       return;
     }
     if (file.size === 0) {
@@ -74,6 +80,7 @@ export function DocumentLibrary({
     try {
       await onUploadFile(file, (pct) => setUploadPercent(pct));
     } catch (err) {
+      setFailedFile(file);
       setClientError(err instanceof Error ? err.message : "Upload failed.");
     } finally {
       setUploadPercent(null);
@@ -101,19 +108,21 @@ export function DocumentLibrary({
         {session && (
           <span className="text-xs text-[var(--text-secondary)]">
             {session.document_count}/{session.max_documents} · {formatBytes(session.storage_used_bytes)}
+            /{formatBytes(session.max_storage_bytes)}
           </span>
         )}
       </div>
 
-      {/* Drag & drop + native accessible file input (disabled cleanly in synthetic-demo-only public mode) */}
-      {session?.public_demo_only ? (
+      {/* Drag & drop + native accessible file input (disabled cleanly in demo mode) */}
+      {uploadsBlocked ? (
         <div
           role="note"
           className="rounded-xl border border-amber-300/70 bg-amber-50/70 p-3 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200 leading-relaxed"
         >
-          <strong>Public Demo Mode:</strong> Uploads are restricted strictly to the 4 curated
-          synthetic sample PDFs (`PUBLIC_DEMO_ONLY_MODE=true`). Arbitrary public PDF uploads are
-          disabled to protect free-tier resources.
+          <strong>Public Demo Mode:</strong>{" "}
+          {session?.personal_workspace_enabled
+            ? "This Demo session is locked to the 4 curated sample PDFs. Reset your session and select Study My Documents to upload your own PDFs."
+            : "Uploads are restricted strictly to the 4 curated synthetic sample PDFs (`PUBLIC_DEMO_ONLY_MODE=true`). Arbitrary public PDF uploads are disabled to protect free-tier resources."}
         </div>
       ) : (
         <div
@@ -148,14 +157,20 @@ export function DocumentLibrary({
               Drop PDF here or <span className="text-[var(--accent-primary)] underline">browse</span>
             </span>
             <span className="text-[11px] text-[var(--text-secondary)]">
-              Digital PDF only · Max {formatBytes(maxUploadBytes)} · 100 pages
+              Digital PDF · Max {formatBytes(maxUploadBytes)} · {maxPdfPages} pages · {maxChunksPerDoc} chunks
             </span>
           </label>
+
+          {isPersonalMode && (
+            <p className="mt-1.5 text-[10px] text-[var(--text-secondary)] leading-snug">
+              2-hour temporary session · Do not upload confidential files.
+            </p>
+          )}
 
           {uploadPercent !== null && (
             <div className="mt-2 space-y-1">
               <div className="flex justify-between text-[11px] text-[var(--text-secondary)]">
-                <span>{uploadPercent < 100 ? "Uploading PDF..." : "Parsing text & chunks..."}</span>
+                <span>{uploadPercent < 100 ? "Uploading PDF..." : "Extracting text & chunks..."}</span>
                 <span>{uploadPercent}%</span>
               </div>
               <progress value={uploadPercent} max={100} className="w-full h-1.5 rounded overflow-hidden" />
@@ -167,16 +182,31 @@ export function DocumentLibrary({
       {clientError && (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-lg border border-red-300 bg-red-50 px-2.5 py-2 text-xs text-red-800 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200"
+          className="space-y-2 rounded-lg border border-red-300 bg-red-50 px-2.5 py-2 text-xs text-red-800 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200"
         >
-          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
-          <span>{clientError}</span>
+          <div className="flex items-start gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{clientError}</span>
+          </div>
+          {failedFile && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="w-full"
+              onClick={() => void handleSelectedFile(failedFile)}
+            >
+              <RefreshCw className="h-3 w-3" aria-hidden="true" />
+              Retry Upload ({failedFile.name})
+            </Button>
+          )}
         </div>
       )}
 
       {documents.length === 0 ? (
-        <p className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 text-xs text-[var(--text-secondary)]">
-          No documents uploaded in this session yet.
+        <p className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 text-xs text-[var(--text-secondary)] leading-relaxed">
+          {uploadsBlocked
+            ? "No demo documents loaded yet."
+            : "No PDFs added yet. Upload a digital PDF above — once indexed as ready, ask grounded questions or search excerpts."}
         </p>
       ) : (
         <ul className="space-y-2">

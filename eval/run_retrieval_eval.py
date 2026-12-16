@@ -204,7 +204,7 @@ def run_benchmark(
             Base.metadata.create_all(bind=app.state.db_engine)
 
         with TestClient(app) as client:
-            sess_a = client.post("/api/v1/sessions").json()
+            sess_a = client.post("/api/v1/sessions", json={"mode": "demo"}).json()
             session_a_id = UUID(sess_a["session_id"])
             csrf_a = sess_a["csrf_token"]
 
@@ -276,7 +276,7 @@ def run_benchmark(
             # Session isolation probe: separate session must never see Session A's documents.
             isolation_violations = 0
             client_b = TestClient(app)
-            sess_b = client_b.post("/api/v1/sessions").json()
+            sess_b = client_b.post("/api/v1/sessions", json={"mode": "demo"}).json()
             csrf_b = sess_b["csrf_token"]
             for doc_id in doc_ids:
                 if client_b.get(f"/api/v1/documents/{doc_id}").status_code != 404:

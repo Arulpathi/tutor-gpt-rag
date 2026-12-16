@@ -2,6 +2,7 @@
 
 import json
 import secrets
+from dataclasses import dataclass
 from functools import lru_cache
 from typing import Annotated, Literal
 
@@ -150,6 +151,20 @@ class Settings(BaseSettings):
     proxy_shared_secret: SecretStr | None = None
     require_proxy_shared_secret: bool = False
     public_demo_only_mode: bool = False
+    personal_workspace_enabled: bool | None = None
+    personal_max_documents_per_session: int = Field(default=2, ge=1, le=20)
+    personal_max_upload_bytes: int = Field(default=2 * 1024 * 1024, gt=0, le=20 * 1024 * 1024)
+    personal_max_session_storage_bytes: int = Field(
+        default=4 * 1024 * 1024, gt=0, le=50 * 1024 * 1024
+    )
+    personal_max_pdf_pages: int = Field(default=20, gt=0, le=200)
+    personal_max_chunks_per_doc: int = Field(default=40, gt=0, le=500)
+    personal_session_ttl_seconds: int = Field(default=7200, ge=60, le=86400)
+    personal_chat_turn_limit: int = Field(default=5, ge=1, le=100)
+
+    global_budget_window_seconds: int = Field(default=3600, ge=60, le=86400)
+    global_max_personal_sessions_per_window: int = Field(default=20, ge=1, le=5000)
+    global_max_ingestions_per_window: int = Field(default=30, ge=1, le=5000)
     public_demo_allowed_sha256s: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: [
             "58c0a3ffd83bda82da76431d639d26bd983f508e5be4a0deb459ae88df4a9175",
@@ -158,6 +173,15 @@ class Settings(BaseSettings):
             "3f37acdaef11cbfa1ff1c9f802342768b1915d5e0818bb6f74ba0218cb7630a6",
         ]
     )
+
+    @property
+    def allow_personal_workspaces(self) -> bool:
+        """Whether users may open Study My Documents sessions with custom PDF uploads."""
+        if self.public_demo_only_mode:
+            return False
+        if self.personal_workspace_enabled is not None:
+            return self.personal_workspace_enabled
+        return self.app_env in ("development", "test")
 
     @property
     def effective_session_secret(self) -> str:
@@ -251,6 +275,53 @@ class Settings(BaseSettings):
                     "PROXY_SHARED_SECRET must be >= 24 non-default chars when required"
                 )
         return self
+
+
+@dataclass(frozen=True, slots=True)
+class SessionEffectiveLimits:
+    """Mode-aware effective session limits, strictly bounded by global server ceilings."""
+
+    mode: Literal["demo", "personal"]
+    max_documents: int
+    max_upload_bytes: int
+    max_storage_bytes: int
+    max_pdf_pages: int
+    max_chunks_per_doc: int
+    ttl_seconds: int
+    max_ai_questions: int
+
+
+def resolve_session_limits(settings: Settings, mode: str) -> SessionEffectiveLimits:
+    """Compute effective per-session limits preserving stricter global limits."""
+    if mode == "personal":
+        return SessionEffectiveLimits(
+            mode="personal",
+            max_documents=min(
+                settings.personal_max_documents_per_session, settings.max_documents_per_session
+            ),
+            max_upload_bytes=min(settings.personal_max_upload_bytes, settings.max_upload_bytes),
+            max_storage_bytes=min(
+                settings.personal_max_session_storage_bytes, settings.max_session_storage_bytes
+            ),
+            max_pdf_pages=min(settings.personal_max_pdf_pages, settings.max_pdf_pages),
+            max_chunks_per_doc=min(
+                settings.personal_max_chunks_per_doc, settings.max_chunks_per_doc
+            ),
+            ttl_seconds=min(settings.personal_session_ttl_seconds, settings.session_ttl_seconds),
+            max_ai_questions=min(
+                settings.personal_chat_turn_limit, settings.llm_session_chat_turn_limit
+            ),
+        )
+    return SessionEffectiveLimits(
+        mode="demo",
+        max_documents=settings.max_documents_per_session,
+        max_upload_bytes=settings.max_upload_bytes,
+        max_storage_bytes=settings.max_session_storage_bytes,
+        max_pdf_pages=settings.max_pdf_pages,
+        max_chunks_per_doc=settings.max_chunks_per_doc,
+        ttl_seconds=settings.session_ttl_seconds,
+        max_ai_questions=settings.llm_session_chat_turn_limit,
+    )
 
 
 @lru_cache(maxsize=1)

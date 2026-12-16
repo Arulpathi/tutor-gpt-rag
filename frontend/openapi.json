@@ -60,6 +60,28 @@
         }
       }
     },
+    "/api/v1/sessions/capabilities": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Get Workspace Capabilities",
+        "description": "Expose deployment workspace mode availability and server-enforced limits.",
+        "operationId": "get_workspace_capabilities_api_v1_sessions_capabilities_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceCapabilitiesResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/sessions": {
       "post": {
         "tags": [
@@ -68,6 +90,23 @@
         "summary": "Create Session",
         "description": "Issue a new anonymous server-backed session credential via HttpOnly cookie.",
         "operationId": "create_session_api_v1_sessions_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SessionCreateRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": "Successful Response",
@@ -75,6 +114,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SessionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1936,6 +1985,29 @@
         "title": "RetrievedEvidenceItem",
         "description": "Canonical PostgreSQL-revalidated retrieval evidence unit."
       },
+      "SessionCreateRequest": {
+        "properties": {
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "demo",
+                  "personal"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "SessionCreateRequest",
+        "description": "Optional session creation request specifying immutable workspace mode."
+      },
       "SessionDeleteResponse": {
         "properties": {
           "status": {
@@ -1963,6 +2035,15 @@
             "type": "string",
             "format": "uuid",
             "title": "Session Id"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "personal"
+            ],
+            "title": "Mode",
+            "default": "demo"
           },
           "expires_at": {
             "type": "string",
@@ -1993,9 +2074,34 @@
             "type": "integer",
             "title": "Max Upload Bytes"
           },
+          "max_pdf_pages": {
+            "type": "integer",
+            "title": "Max Pdf Pages",
+            "default": 100
+          },
+          "max_chunks_per_doc": {
+            "type": "integer",
+            "title": "Max Chunks Per Doc",
+            "default": 600
+          },
+          "ai_questions_used": {
+            "type": "integer",
+            "title": "Ai Questions Used",
+            "default": 0
+          },
+          "max_ai_questions": {
+            "type": "integer",
+            "title": "Max Ai Questions",
+            "default": 20
+          },
           "public_demo_only": {
             "type": "boolean",
             "title": "Public Demo Only",
+            "default": false
+          },
+          "personal_workspace_enabled": {
+            "type": "boolean",
+            "title": "Personal Workspace Enabled",
             "default": false
           }
         },
@@ -2118,6 +2224,77 @@
         ],
         "title": "VerifiedCitation",
         "description": "Canonical PostgreSQL-verified source citation attached to an assistant answer."
+      },
+      "WorkspaceCapabilitiesResponse": {
+        "properties": {
+          "personal_workspace_enabled": {
+            "type": "boolean",
+            "title": "Personal Workspace Enabled"
+          },
+          "public_demo_only": {
+            "type": "boolean",
+            "title": "Public Demo Only"
+          },
+          "demo_limits": {
+            "$ref": "#/components/schemas/WorkspaceLimitsSummary"
+          },
+          "personal_limits": {
+            "$ref": "#/components/schemas/WorkspaceLimitsSummary"
+          }
+        },
+        "type": "object",
+        "required": [
+          "personal_workspace_enabled",
+          "public_demo_only",
+          "demo_limits",
+          "personal_limits"
+        ],
+        "title": "WorkspaceCapabilitiesResponse",
+        "description": "Public deployment policy describing available workspace modes and limits."
+      },
+      "WorkspaceLimitsSummary": {
+        "properties": {
+          "max_documents": {
+            "type": "integer",
+            "title": "Max Documents"
+          },
+          "max_upload_bytes": {
+            "type": "integer",
+            "title": "Max Upload Bytes"
+          },
+          "max_storage_bytes": {
+            "type": "integer",
+            "title": "Max Storage Bytes"
+          },
+          "max_pdf_pages": {
+            "type": "integer",
+            "title": "Max Pdf Pages"
+          },
+          "max_chunks_per_doc": {
+            "type": "integer",
+            "title": "Max Chunks Per Doc"
+          },
+          "ttl_seconds": {
+            "type": "integer",
+            "title": "Ttl Seconds"
+          },
+          "max_ai_questions": {
+            "type": "integer",
+            "title": "Max Ai Questions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "max_documents",
+          "max_upload_bytes",
+          "max_storage_bytes",
+          "max_pdf_pages",
+          "max_chunks_per_doc",
+          "ttl_seconds",
+          "max_ai_questions"
+        ],
+        "title": "WorkspaceLimitsSummary",
+        "description": "Server-enforced resource boundaries exposed transparently to the UI."
       }
     }
   }

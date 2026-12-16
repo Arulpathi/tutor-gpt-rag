@@ -25,6 +25,7 @@ describe("ConversationSidebar deletion and session reset", () => {
         activeConversationId="conv-1"
         session={{
           session_id: "sess-1",
+          mode: "demo",
           expires_at: "2026-12-16T07:00:00Z",
           csrf_token: "csrf",
           document_count: 1,
@@ -32,6 +33,12 @@ describe("ConversationSidebar deletion and session reset", () => {
           max_documents: 5,
           max_storage_bytes: 26214400,
           max_upload_bytes: 10485760,
+          max_pdf_pages: 100,
+          max_chunks_per_doc: 600,
+          ai_questions_used: 0,
+          max_ai_questions: 20,
+          public_demo_only: false,
+          personal_workspace_enabled: true,
         }}
         onSelectConversation={vi.fn()}
         onCreateConversation={vi.fn()}
@@ -64,6 +71,7 @@ describe("ConversationSidebar deletion and session reset", () => {
         activeConversationId={null}
         session={{
           session_id: "sess-1",
+          mode: "demo",
           expires_at: "2026-12-16T07:00:00Z",
           csrf_token: "csrf",
           document_count: 1,
@@ -71,6 +79,12 @@ describe("ConversationSidebar deletion and session reset", () => {
           max_documents: 5,
           max_storage_bytes: 26214400,
           max_upload_bytes: 10485760,
+          max_pdf_pages: 100,
+          max_chunks_per_doc: 600,
+          ai_questions_used: 0,
+          max_ai_questions: 20,
+          public_demo_only: false,
+          personal_workspace_enabled: true,
         }}
         onSelectConversation={vi.fn()}
         onCreateConversation={vi.fn()}

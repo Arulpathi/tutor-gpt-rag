@@ -137,7 +137,7 @@ def run_generation_benchmark(
         app.state.llm_provider = eval_provider
 
         with TestClient(app) as client:
-            sess_a = client.post("/api/v1/sessions").json()
+            sess_a = client.post("/api/v1/sessions", json={"mode": "demo"}).json()
             csrf_a = sess_a["csrf_token"]
 
             doc_ids: list[str] = []
@@ -297,7 +297,7 @@ def run_generation_benchmark(
             # Isolation check: cross-session conversation access must fail with 404
             isolation_violations = 0
             client_b = TestClient(app)
-            sess_b = client_b.post("/api/v1/sessions").json()
+            sess_b = client_b.post("/api/v1/sessions", json={"mode": "demo"}).json()
             csrf_b = sess_b["csrf_token"]
             if (
                 client_b.get(f"/api/v1/conversations/{conv_id}").status_code != 404

@@ -14,7 +14,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from backend.app.core.config import Settings
+from backend.app.core.config import Settings, resolve_session_limits
 from backend.app.core.errors import (
     AppError,
     ConflictError,
@@ -42,6 +42,7 @@ from backend.app.schemas.documents import (
     DocumentListResponse,
     DocumentResponse,
 )
+from backend.app.storage.budgets import consume_persistent_global_budget_in_tx
 from backend.app.storage.database import get_db
 from backend.app.storage.models import DocumentChunkRecord, DocumentRecord, SessionRecord, utc_now
 from backend.app.storage.outbox import enqueue_vector_cleanup, process_vector_cleanup_outbox
@@ -180,17 +181,26 @@ def _reserve_document_slot(
         ).one()
         doc_count = int(quota_row[0] or 0)
         storage_used = int(quota_row[1] or 0)
+        effective_limits = resolve_session_limits(settings, session_row.mode)
 
-        if doc_count >= settings.max_documents_per_session:
+        if doc_count >= effective_limits.max_documents:
             raise UnprocessableEntityError(
-                f"Session document limit ({settings.max_documents_per_session}) reached.",
+                f"Session document limit ({effective_limits.max_documents}) reached.",
                 error_code="DOCUMENT_QUOTA_EXCEEDED",
             )
-        if storage_used + file_size > settings.max_session_storage_bytes:
+        if storage_used + file_size > effective_limits.max_storage_bytes:
             raise PayloadTooLargeError(
                 "Session storage quota exceeded.",
                 error_code="SESSION_STORAGE_QUOTA_EXCEEDED",
             )
+
+        consume_persistent_global_budget_in_tx(
+            db,
+            budget_key="global:ingestions",
+            limit=settings.global_max_ingestions_per_window,
+            window_seconds=settings.global_budget_window_seconds,
+            error_message="Global PDF processing capacity reached for this period.",
+        )
 
         doc = DocumentRecord(
             session_id=session_id,
@@ -621,6 +631,7 @@ async def upload_document(
 
     temp_path: Path | None = None
     doc_id: UUID | None = None
+    effective_limits = resolve_session_limits(settings, session.mode)
     try:
         display_name = sanitize_display_filename(file.filename)
         upload_dir = (
@@ -631,16 +642,16 @@ async def upload_document(
         temp_path, file_size, content_sha256 = await stream_upload_to_temp(
             file,
             temp_dir=upload_dir,
-            max_bytes=settings.max_upload_bytes,
+            max_bytes=effective_limits.max_upload_bytes,
         )
 
-        if settings.public_demo_only_mode and content_sha256 not in set(
-            settings.public_demo_allowed_sha256s
-        ):
-            raise ForbiddenError(
-                "Public demo mode permits only curated synthetic sample documents.",
-                error_code="PUBLIC_SYNTHETIC_DEMO_ONLY",
-            )
+        if settings.public_demo_only_mode or session.mode == "demo":
+            if content_sha256 not in set(settings.public_demo_allowed_sha256s):
+                raise ForbiddenError(
+                    "Demo sessions permit only curated synthetic sample documents. "
+                    "Reset your session and start Study My Documents to upload personal PDFs.",
+                    error_code="PUBLIC_SYNTHETIC_DEMO_ONLY",
+                )
 
         doc_id = await anyio.to_thread.run_sync(
             partial(
@@ -657,7 +668,7 @@ async def upload_document(
         parser_fn = request.app.state.pdf_parser
         parsed = await parser_fn(
             temp_path,
-            max_pages=settings.max_pdf_pages,
+            max_pages=effective_limits.max_pdf_pages,
             max_extracted_chars=settings.max_extracted_chars_per_doc,
             timeout_seconds=settings.parser_timeout_seconds,
         )
@@ -669,7 +680,7 @@ async def upload_document(
                 target_tokens=settings.chunk_target_tokens,
                 overlap_tokens=settings.chunk_overlap_tokens,
                 max_model_tokens=settings.model_max_input_tokens,
-                max_chunks=settings.max_chunks_per_doc,
+                max_chunks=effective_limits.max_chunks_per_doc,
             )
         )
 

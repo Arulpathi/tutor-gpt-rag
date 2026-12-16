@@ -17,12 +17,15 @@ import {
   mapFriendlyErrorMessage,
   setInMemoryCsrfToken,
 } from "@/lib/api/client";
+import { formatBytes } from "@/lib/utils";
 import type {
   ChatResponse,
   ConversationMessageResponse,
   RetrievalMode,
   RetrievedEvidenceItem,
+  SessionResponse,
   VerifiedCitation,
+  WorkspaceCapabilitiesResponse,
 } from "@/lib/api/types";
 
 const DEFAULT_SAMPLE_QUESTIONS = [
@@ -42,7 +45,8 @@ export function WorkspaceShell() {
   const [demoLoading, setDemoLoading] = useState(false);
   const [demoProgressMessage, setDemoProgressMessage] = useState<string | null>(null);
   const [canResumeDemo, setCanResumeDemo] = useState(false);
-  const [blankLoading, setBlankLoading] = useState(false);
+  const [personalLoading, setPersonalLoading] = useState(false);
+  const [capabilities, setCapabilities] = useState<WorkspaceCapabilitiesResponse | null>(null);
 
   const sessionGenerationRef = useRef(0);
   const deletedDocIdsRef = useRef(new Set<string>());
@@ -73,9 +77,17 @@ export function WorkspaceShell() {
   } | null>(null);
   const [lastFailedQuery, setLastFailedQuery] = useState<string | null>(null);
 
-  // Check if user already holds a valid HttpOnly session cookie on load
+  // Check if user already holds a valid HttpOnly session cookie on load and read server capabilities
   useEffect(() => {
     let cancelled = false;
+    apiClient
+      .getCapabilities?.()
+      .then((caps) => {
+        if (!cancelled) setCapabilities(caps);
+      })
+      .catch(() => {
+        // Fallback preserves safe demo-only landing behavior if capabilities check fails
+      });
     apiClient
       .getCurrentSession()
       .then(() => {
@@ -168,21 +180,21 @@ export function WorkspaceShell() {
     setLandingNotice(notice);
   };
 
-  const handleStartBlank = async () => {
+  const handleStartPersonal = async () => {
     setLandingError(null);
     setLandingNotice(null);
-    setBlankLoading(true);
+    setPersonalLoading(true);
     try {
       sessionGenerationRef.current += 1;
       deletedDocIdsRef.current.clear();
       deletedConvIdsRef.current.clear();
-      await apiClient.createSession();
+      await apiClient.createSession("personal");
       setHasSession(true);
       await queryClient.invalidateQueries();
     } catch (err) {
       setLandingError(mapFriendlyErrorMessage(err));
     } finally {
-      setBlankLoading(false);
+      setPersonalLoading(false);
     }
   };
 
@@ -377,6 +389,7 @@ export function WorkspaceShell() {
         setSelectedEvidenceId(sanitizedCitations[0].evidence_id);
       }
       await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["session"] }),
         queryClient.invalidateQueries({ queryKey: ["conversations"] }),
         queryClient.invalidateQueries({ queryKey: ["conversation", res.conversation_id] }),
       ]);
@@ -452,19 +465,28 @@ export function WorkspaceShell() {
   }
 
   if (!hasSession) {
+    const personalLimits = capabilities?.personal_limits;
+    const personalSummary = personalLimits
+      ? `Upload up to ${personalLimits.max_documents} digital PDFs (max ${formatBytes(personalLimits.max_upload_bytes)}, ${personalLimits.max_pdf_pages} pages, ${personalLimits.max_chunks_per_doc} chunks each). Includes ${personalLimits.max_ai_questions} AI questions and a 2-hour temporary workspace.`
+      : null;
+
     return (
       <LandingOnboarding
         onStartDemo={() => void handleStartDemo()}
-        onStartBlank={() => void handleStartBlank()}
+        onStartPersonal={() => void handleStartPersonal()}
         demoLoading={demoLoading}
         demoProgressMessage={demoProgressMessage}
         canResumeDemo={canResumeDemo}
-        blankLoading={blankLoading}
+        personalLoading={personalLoading}
+        personalWorkspaceEnabled={capabilities?.personal_workspace_enabled ?? false}
+        personalSummaryText={personalSummary}
         errorMessage={landingError}
         noticeMessage={landingNotice}
       />
     );
   }
+
+  const activeSession: SessionResponse | null = sessionQuery.data ?? null;
 
   const documents = documentsQuery.data?.items ?? [];
   const readyDocuments = documents.filter((d) => d.status === "ready");
@@ -539,21 +561,23 @@ export function WorkspaceShell() {
             TG
           </div>
           <h1 className="text-sm font-semibold tracking-tight">TutorGPT Workspace</h1>
-          <Badge tone="neutral" className="hidden sm:inline-flex">
-            Isolated Session
+          <Badge tone={activeSession?.mode === "personal" ? "success" : "indigo"} className="hidden sm:inline-flex">
+            {activeSession?.mode === "personal" ? "Personal PDFs" : "Demo Mode"}
           </Badge>
         </div>
 
         <div className="flex items-center gap-1.5">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void handleStartDemo()}
-            disabled={demoLoading}
-            className="hidden sm:inline-flex"
-          >
-            {demoLoading ? "Seeding..." : "Load Demo Corpus"}
-          </Button>
+          {activeSession?.mode !== "personal" && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void handleStartDemo()}
+              disabled={demoLoading}
+              className="hidden sm:inline-flex"
+            >
+              {demoLoading ? "Seeding..." : "Load Demo Corpus"}
+            </Button>
+          )}
           <Button
             variant="ghost"
             size="sm"
@@ -638,8 +662,13 @@ export function WorkspaceShell() {
               setSelectedEvidenceId(cit.evidence_id);
               setEvidenceOpen(true);
             }}
-            onRecreateSession={handleStartBlank}
+            onRecreateSession={async () => {
+              await clearLocalSessionState("Session expired. Choose Explore Demo or Study My Documents below.");
+            }}
             retrievalOnlyResults={retrievalOnlyResults}
+            sessionMode={activeSession?.mode ?? "demo"}
+            aiQuestionsUsed={activeSession?.ai_questions_used ?? 0}
+            maxAiQuestions={activeSession?.max_ai_questions ?? 20}
           />
         </main>
 

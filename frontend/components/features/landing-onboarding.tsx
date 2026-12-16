@@ -7,11 +7,13 @@ import { ThemeToggle } from "@/components/theme-toggle";
 
 export interface LandingOnboardingProps {
   onStartDemo: () => void;
-  onStartBlank: () => void;
+  onStartPersonal: () => void;
   demoLoading: boolean;
   demoProgressMessage?: string | null;
   canResumeDemo?: boolean;
-  blankLoading: boolean;
+  personalLoading: boolean;
+  personalWorkspaceEnabled: boolean;
+  personalSummaryText?: string | null;
   errorMessage: string | null;
   noticeMessage?: string | null;
 }
@@ -19,33 +21,35 @@ export interface LandingOnboardingProps {
 const WORKFLOW_STEPS = [
   {
     icon: FileUp,
-    title: "1. Upload PDFs",
-    detail: "Add digital PDFs (up to 10 MB, 100 pages) into your isolated session library.",
+    title: "1. Add Study PDFs",
+    detail: "Explore 4 sample documents or upload up to 2 personal digital PDFs (2 MiB, 20 pages each).",
   },
   {
     icon: Database,
-    title: "2. Index Evidence",
-    detail: "Build semantic and keyword search indexes scoped strictly to your active documents.",
+    title: "2. Index & Search",
+    detail: "Build semantic and keyword search indexes strictly scoped to your temporary workspace.",
   },
   {
     icon: MessageSquareQuote,
     title: "3. Ask Grounded Questions",
-    detail: "Ask multi-turn questions with strict evidence checks and safe refusal when unsupported.",
+    detail: "Ask questions with explicit consent or inspect retrieved excerpts without AI synthesis.",
   },
   {
     icon: BookOpenCheck,
-    title: "4. Inspect Source Citations",
-    detail: "Click any [E#] badge to inspect the exact matching filename, page number, and quote.",
+    title: "4. Verify Citations",
+    detail: "Click any [E#] badge to inspect the exact filename, page number, and verified source quote.",
   },
 ] as const;
 
 export function LandingOnboarding({
   onStartDemo,
-  onStartBlank,
+  onStartPersonal,
   demoLoading,
   demoProgressMessage = null,
   canResumeDemo = false,
-  blankLoading,
+  personalLoading,
+  personalWorkspaceEnabled,
+  personalSummaryText = null,
   errorMessage,
   noticeMessage,
 }: LandingOnboardingProps) {
@@ -59,52 +63,104 @@ export function LandingOnboarding({
           <div>
             <span className="font-semibold text-sm tracking-tight">TutorGPT</span>
             <span className="ml-2 text-xs text-[var(--text-secondary)] hidden sm:inline">
-              Document Intelligence Workspace
+              Study &amp; Citation Workspace
             </span>
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <Badge tone="indigo">Portfolio Demo</Badge>
+          <Badge tone="indigo">Zero-Retention Study Demo</Badge>
           <ThemeToggle />
         </div>
       </header>
 
-      <main id="main-workspace" tabIndex={-1} className="flex-1 mx-auto w-full max-w-5xl px-4 sm:px-6 py-10 sm:py-14">
+      <main id="main-workspace" tabIndex={-1} className="flex-1 mx-auto w-full max-w-5xl px-4 sm:px-6 py-8 sm:py-12">
         <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 sm:p-10 shadow-xs">
-          <div className="max-w-2xl">
-            <Badge tone="neutral">Citation-Grounded Document Workspace</Badge>
+          <div className="max-w-3xl">
+            <Badge tone="neutral">Citation-Grounded PDF Study Assistant</Badge>
             <h1 className="mt-3 text-2xl sm:text-3xl font-semibold tracking-tight">
               Grounded PDF Q&amp;A with Inspectable Source Citations
             </h1>
             <p className="mt-3 text-sm sm:text-base text-[var(--text-secondary)] leading-relaxed">
-              Start a private temporary session in one click with our sample CS204 &amp; Retrieval
-              PDFs. Public deployments run in synthetic-demo-only mode by default (`PUBLIC_DEMO_ONLY_MODE=true`);
-              arbitrary PDF uploads are enabled only in self-hosted/local environments with
-              non-confidential files.
+              Study with verified page citations and zero guesswork. Choose our pre-loaded 4-PDF
+              sample demo or open a temporary personal workspace for your own digital study PDFs.
             </p>
 
-            <div className="mt-6 flex flex-wrap items-center gap-3">
-              <Button
-                variant="primary"
-                size="lg"
-                onClick={onStartDemo}
-                disabled={demoLoading || blankLoading}
-              >
-                <Sparkles className="h-4 w-4" aria-hidden="true" />
-                {demoLoading
-                  ? "Initializing Synthetic Demo..."
-                  : canResumeDemo
-                    ? "Resume Synthetic Demo"
-                    : "Launch Synthetic Demo"}
-              </Button>
-              <Button
-                variant="outline"
-                size="lg"
-                onClick={onStartBlank}
-                disabled={demoLoading || blankLoading}
-              >
-                {blankLoading ? "Creating Session..." : "Start Blank Workspace"}
-              </Button>
+            <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-4 flex flex-col justify-between gap-3">
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                      Explore Demo
+                    </h2>
+                    <Badge tone="indigo">4 Sample PDFs</Badge>
+                  </div>
+                  <p className="mt-1.5 text-xs text-[var(--text-secondary)] leading-relaxed">
+                    Load curated CS204 lecture notes, syllabus, benchmark guide, and adversarial sample
+                    to test citation grounding immediately.
+                  </p>
+                </div>
+                <Button
+                  variant="primary"
+                  size="lg"
+                  onClick={onStartDemo}
+                  disabled={demoLoading || personalLoading}
+                  className="w-full"
+                >
+                  <Sparkles className="h-4 w-4" aria-hidden="true" />
+                  {demoLoading
+                    ? "Preparing Demo..."
+                    : canResumeDemo
+                      ? "Resume Demo Setup"
+                      : "Explore Demo"}
+                </Button>
+              </div>
+
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-4 flex flex-col justify-between gap-3">
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                      Study My Documents
+                    </h2>
+                    <Badge tone={personalWorkspaceEnabled ? "success" : "neutral"}>
+                      {personalWorkspaceEnabled ? "Personal PDFs" : "Demo-Only Mode"}
+                    </Badge>
+                  </div>
+                  <p className="mt-1.5 text-xs text-[var(--text-secondary)] leading-relaxed">
+                    {personalWorkspaceEnabled
+                      ? personalSummaryText ||
+                        "Upload up to 2 digital PDFs (max 2 MiB, 20 pages, 40 chunks each). Includes 5 AI questions and a 2-hour temporary session."
+                      : "Personal PDF uploads are disabled in this demo-only deployment. Use Explore Demo to try the complete workflow."}
+                  </p>
+                </div>
+                <Button
+                  variant="outline"
+                  size="lg"
+                  onClick={onStartPersonal}
+                  disabled={!personalWorkspaceEnabled || demoLoading || personalLoading}
+                  className="w-full"
+                >
+                  <FileUp className="h-4 w-4" aria-hidden="true" />
+                  {personalLoading
+                    ? "Creating Personal Workspace..."
+                    : personalWorkspaceEnabled
+                      ? "Study My Documents"
+                      : "Personal Uploads Disabled"}
+                </Button>
+              </div>
+            </div>
+
+            <div className="mt-4 space-y-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)] leading-relaxed">
+              <p>
+                <strong className="text-[var(--text-primary)]">Temporary &amp; private:</strong>{" "}
+                Uploaded PDFs are extracted to text chunks only for your isolated session, expire
+                automatically (2 hours for personal workspaces) or immediately on Reset Session, and
+                send excerpts to Groq only if you consent. Do not upload confidential or private files.
+              </p>
+              <p>
+                <strong className="text-[var(--text-primary)]">Wake-up note:</strong> After 15
+                minutes of inactivity on this free host, starting a session or first indexing step may
+                take 45–90 seconds while the server wakes cleanly.
+              </p>
             </div>
 
             {demoLoading && demoProgressMessage && (

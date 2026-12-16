@@ -81,9 +81,10 @@ function ConsentDialogInner({
           document excerpts, and non-redacted recent history are sent to Groq&apos;s API.
         </li>
         <li>
-          <strong className="text-[var(--text-primary)]">No confidential uploads:</strong> Use
-          synthetic or non-sensitive documents only. You can delete documents or reset your
-          session at any time.
+          <strong className="text-[var(--text-primary)]">Temporary &amp; private:</strong> Uploaded
+          PDFs are extracted into text chunks for your active session only (personal sessions
+          expire automatically after 2 hours, or immediately when you click Reset Session). Do not
+          upload confidential, personal, or sensitive documents.
         </li>
       </ul>
 

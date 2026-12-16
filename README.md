@@ -1,7 +1,7 @@
 # TutorGPT — Citation-Grounded AI Document Intelligence
 
-> **Current Status:** **P0–P3 Core & `PR #6` / `PR #7` Merged on `main`; Cardless Production `pgvector` Adapter Open in PR `#8`**  
-> **Live Public URL:** *Pending Final Cloud App Rollout* (Neon Free PostgreSQL `tutorgpt-prod` is provisioned and migrated at `0003_p1c_conversations`, with `pgvector 0.8.7` confirmed available; Private HF Docker Space & Vercel Hobby follow PR `#8` approval per [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) with **`$0` billing and zero credit cards preserved**).  
+> **Current Status:** **P0–P3 Deployed (`main`); P4 Dual Workspace (`Explore Demo` + `Study My Documents`) Open for Review on `feature/p4-personal-document-workspace`**  
+> **Live Public Baseline (`main` `4a64d4c`):** [`https://tutorgpt-tawny.vercel.app/`](https://tutorgpt-tawny.vercel.app/) -> [`https://tutorgpt-backend.onrender.com`](https://tutorgpt-backend.onrender.com) (Render Free `512 MiB` / `0.1 CPU` Singapore, Neon Free `tutorgpt-prod` `pgvector 0.8.7` at `0004_p3_pgvector_embeddings`, **`PUBLIC_DEMO_ONLY_MODE=true`**, **`$0` billing preserved**; live DB/production remain untouched on `0004` until P4 PR approval).  
 > **Live Groq Evaluation:** **Measured** (`openai/gpt-oss-20b` + real `FastEmbed`: `1` capability probe + `16` `dev` + `16` untouched `held_out` = `35 / 40` HTTP attempts; held-out `1.000` verified citations, `0.769` lexical / `13/13` human-verified answers, `0` isolation/stale violations — full numbers & failure cases in [`docs/EVALUATION.md`](docs/EVALUATION.md)).  
 > **Repository Visibility & License:** `Arulpathi/tutor-gpt-rag` and `Arulpathi/TutorGPT` remain **Private**; no open-source license file has been selected yet pending final ownership/dependency review.
 
@@ -44,17 +44,21 @@
   - Live Groq capability probe (`1` HTTP request) + live `dev` (`17` HTTP requests) + untouched live `held_out` (`17` HTTP requests) totaling `35 / 40` external attempts, plus offline `FakeLLMProvider` harness results saved cleanly in [`eval/results/`](eval/results)
   - Neon Free PostgreSQL (`tutorgpt-prod`, branch `production`) migrated to `0004_p3_pgvector_embeddings (head)` with `pgvector 0.8.7` and zero-compute recovery branch `recovery-pre-0004`
   - Verified `--memory=512m` Docker cgroup telemetry (`PeakMiB=478.89` / `OOMKilled=false` at `1.0 CPU`; `46.67s` cold `/ready`, `PeakMiB=372.86 / 512 MiB`, `2/4 -> 4/4` interrupt/resume, & dual-session concurrency at `0.1 CPU` — see [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md))
+- **Implemented in P4 (`feature/p4-personal-document-workspace`, Pending PR Approval Before Live Enablement):**
+  - **Dual Server-Enforced Workspace Modes (`sessions.mode` = `'demo' | 'personal'`):** `GET /api/v1/sessions/capabilities` advertises active mode support (`PUBLIC_DEMO_ONLY_MODE=true` + `PERSONAL_WORKSPACE_ENABLED=false` stays locked to synthetic demo in production until enabled). `Explore Demo` retains the curated 4-PDF synthetic SHA-256 allowlist (`403 PUBLIC_SYNTHETIC_DEMO_ONLY` on arbitrary PDFs even when personal mode is enabled); `Study My Documents` enforces `2` PDFs / session, `2 MiB` / PDF, `4 MiB` total storage, `20` pages / PDF, `40` chunks / PDF, `2`-hour session expiry (`7200s`), `5` persisted AI questions (`ai_questions_used`), and `1` concurrent ingestion / indexing slot (always clamped cleanly against stricter global settings).
+  - **Restart-Resistant PostgreSQL Global Budgets (Alembic `0005_p4_workspace_modes`):** Adds `sessions.mode`, `sessions.ai_questions_used`, and `global_budget_windows` table (`FOR UPDATE` row-locked windowed counters in `backend/app/storage/budgets.py`) for `global:personal_sessions` (`20/hr`), `global:ingestions` (`30/hr`), and `global:outbound_llm`, preventing session-churn bypass across process restarts (`429` + `Retry-After`).
+  - **Usability & Privacy Upgrades:** Dual landing cards (`Explore Demo` vs. `Study My Documents`), dynamic personal quota + 2-hour temporary expiry & confidentiality notices (`ConsentDialog`, `DocumentLibrary`), failed-upload retry controls, no-indexed-document onboarding state, `AI Questions: used/max` badge with live `["session"]` cache invalidation, and `512 MiB / 0.1 CPU` container validation (`481.81 MiB` peak, `OOMKilled=false`, `422`/`429`/`503` limits verified).
 - **Remaining Rollout Gates / Post-V1:**
-  - Deploy `Vercel Hobby -> Render Free Docker (`render.yaml`) -> Neon PostgreSQL + pgvector -> Groq` (`docs/DEPLOYMENT.md`) after final hosting approval
+  - Review & merge P4 PR, run additive Neon migration `0005_p4_workspace_modes`, and set `PUBLIC_DEMO_ONLY_MODE=false` + `PERSONAL_WORKSPACE_ENABLED=true` on Render once approved
   - Optional post-V1 OCR (`pytesseract`) and DOCX / Markdown ingestion
 
 ---
 
-## Application Screenshots (Captured from Live 4-Service Docker Compose Stack)
+## Application Screenshots (Captured from Live 4-Service Stack)
 
-| Desktop Landing (`1440x900`) | Desktop Workspace & Evidence Drawer (`1440x900`) | Mobile Workspace (`390x844`) |
-| :---: | :---: | :---: |
-| ![Landing desktop](docs/screenshots/landing-desktop.png) | ![Workspace desktop](docs/screenshots/workspace-desktop.png) | ![Workspace mobile](docs/screenshots/workspace-mobile.png) |
+| Desktop Landing (`1440x900`) | Desktop Demo & Evidence Drawer (`1440x900`) | Personal PDFs Workspace (`1440x900`) | Mobile Workspace (`390x844`) |
+| :---: | :---: | :---: | :---: |
+| ![Landing desktop](docs/screenshots/landing-desktop.png) | ![Workspace desktop](docs/screenshots/workspace-desktop.png) | ![Personal workspace desktop](docs/screenshots/personal-workspace-desktop.png) | ![Workspace mobile](docs/screenshots/workspace-mobile.png) |
 
 ---
 

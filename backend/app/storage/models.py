@@ -31,10 +31,16 @@ class SessionRecord(Base):
     """Anonymous server-issued session storing only hashed credentials."""
 
     __tablename__ = "sessions"
+    __table_args__ = (
+        CheckConstraint("mode IN ('demo', 'personal')", name="ck_sessions_valid_mode"),
+        CheckConstraint("ai_questions_used >= 0", name="ck_sessions_ai_questions_non_negative"),
+    )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
     token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
     csrf_token: Mapped[str] = mapped_column(String(64), nullable=False)
+    mode: Mapped[str] = mapped_column(String(20), nullable=False, default="demo")
+    ai_questions_used: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now
     )
@@ -331,4 +337,22 @@ class ChunkEmbeddingRecord(Base):
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+
+class GlobalBudgetWindowRecord(Base):
+    """Restart-resistant persistent sliding/fixed global resource budget counters."""
+
+    __tablename__ = "global_budget_windows"
+    __table_args__ = (
+        CheckConstraint("window_seconds > 0", name="ck_global_budget_window_positive"),
+        CheckConstraint("used_count >= 0", name="ck_global_budget_used_non_negative"),
+    )
+
+    budget_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    window_started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    window_seconds: Mapped[int] = mapped_column(Integer, nullable=False)
+    used_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now
     )

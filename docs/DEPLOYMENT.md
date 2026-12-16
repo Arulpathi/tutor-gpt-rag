@@ -1,7 +1,7 @@
 # Deployment Architecture & Free-First Hosting Guide — TutorGPT (`tutor-gpt-rag`)
 
-> **Deployment Status:** **Live Evaluation & Neon PostgreSQL Schema Verified — Cloud App Hosting Awaits Final Provisioning (`$0` Billing Preserved)**  
-> Live Groq evaluation (`35 / 40` HTTP calls) and Neon Free PostgreSQL (`tutorgpt-prod`, Alembic `0004_p3_pgvector_embeddings (head)`) are verified. Production environment templates (`.env.production.example`, `frontend/.env.production.example`), Render Blueprint (`render.yaml`), portable container packaging (`Dockerfile`, `frontend/Dockerfile`), and BFF-to-backend shared secret enforcement (`PROXY_SHARED_SECRET`) are ready. Hugging Face compute-backed/private Docker Spaces require a paid plan (`$9/month` PRO), so Render Free (`512 MB RAM`, `0.1 CPU`) was verified as the cardless fallback — **no paid services or billing accounts are enabled**.
+> **Deployment Status:** **P0–P3 Deployed Live on `main` (`https://tutorgpt-tawny.vercel.app/` -> `https://tutorgpt-backend.onrender.com`); P4 Dual Workspace Held Behind Feature Flag Pending PR Review (`$0` Billing Preserved)**  
+> Neon Free PostgreSQL (`tutorgpt-prod`, currently at `0004_p3_pgvector_embeddings (head)` with `pgvector 0.8.7`), Render Free Docker Web Service (Singapore, `512 MiB` / `0.1 CPU`), and Vercel Hobby serve the public synthetic-demo deployment on `main` with `PUBLIC_DEMO_ONLY_MODE=true`. Branch `feature/p4-personal-document-workspace` adds `0005_p4_workspace_modes`, server-enforced `demo`/`personal` modes, and persistent PostgreSQL global budgets, **kept disabled by default (`PERSONAL_WORKSPACE_ENABLED=false`) until independent review, database migration `0005`, and env toggle authorization**.
 
 ---
 
@@ -68,4 +68,21 @@
 4. **Deploy Next.js Frontend (Vercel Hobby):**
    - Set Root Directory to `frontend/` (uses [`frontend/vercel.json`](../frontend/vercel.json), `prebuild` syncing `frontend/samples/*.pdf`, `outputFileTracingIncludes` bundling all `4` PDFs into `/api/demo`, and Render-aligned `maxDuration` `150s`–`240s`).
    - Configure Server Environment Variables from [`frontend/.env.production.example`](../frontend/.env.production.example): `BACKEND_INTERNAL_URL=https://<render-app>.onrender.com`, `BACKEND_PROXY_SECRET` (matching `PROXY_SHARED_SECRET`), `PROXY_MAX_UPLOAD_BYTES=4456448`, `PROXY_MAX_RESPONSE_BYTES=4194304`, `ALLOW_INSECURE_LOCAL_COOKIES=false` (leave `HF_SPACE_TOKEN` unset on Render). Keep zero credentials in `NEXT_PUBLIC_*`.
-   - Run smoke test: load landing -> Launch Synthetic Demo -> test Retrieval-Only Excerpts -> accept Consent Modal -> ask question + inspect `[E#]` Evidence Drawer -> confirm `HttpOnly`, `SameSite=Lax`, `Secure` cookies -> confirm Reset Session.
+- **P4 Personal-Workspace Container Benchmark (`--cpus=0.1 --memory=512m --memory-swap=512m`, `APP_ENV=production`, `VECTOR_STORE_PROVIDER=pgvector`, `PERSONAL_WORKSPACE_ENABLED=true`, `PUBLIC_DEMO_ONLY_MODE=false`, `FakeLLMProvider`, real `FastEmbed`):**
+  - Container boot to `/ready` (`database: "ok"`, `pgvector: "ok"`): `40.68s`.
+  - PDF #1 (`8` pages, `8` chunks, `6,024 B`): upload `17.97s`, cold FastEmbed index `56.39s`. PDF #2 (`14` pages, `14` chunks, `9,526 B`): upload `17.90s`, warm FastEmbed index `45.89s`.
+  - Hybrid search: `1.69s`; 5 sequential grounded chat turns: `1.50s`–`2.50s` (`AI Questions` `5/5`); 6th AI turn blocked cleanly (`429`); 3rd PDF & 21-page PDF rejected (`422`); concurrent personal upload slot (`MAX_CONCURRENT_INGESTIONS=1`) returned `[201, 503 INGESTION_BUSY]`.
+  - **Measured Memory Headroom:** `PeakMiB = 481.81 / 512.0 MiB` (`505,217,024` bytes), post-test `CurrentMiB = 461.44 MiB`, `docker stats` steady RSS `344.8 MiB`, `OOMKilled = false`. Note that concurrent heavy workloads sit within `~30 MiB` of the hard `512 MiB` ceiling on Render Free, justifying `MAX_CONCURRENT_INGESTIONS=1`, `MAX_CONCURRENT_INDEXING=1`, conservative personal ceilings (`2` docs / `2 MiB` / `20` pages / `40` chunks), and PostgreSQL `global_budget_windows` gating (`30` ingestions/hr, `20` personal sessions/hr).
+
+---
+
+## 5. Exact Production Steps Required to Enable P4 (`Study My Documents`) After PR Approval
+
+Do **not** apply these to production until the P4 PR is reviewed and approved:
+
+1. **Apply Additive PostgreSQL Migration on Neon `tutorgpt-prod`:** Run `alembic upgrade head` against a recovery branch checkpoint to apply `0005_p4_workspace_modes` (`sessions.mode` defaulting existing rows to `'demo'`, `sessions.ai_questions_used` defaulting to `0`, and `global_budget_windows`).
+2. **Toggle Render Backend Environment Variables (Dashboard / [`render.yaml`](../render.yaml)):**
+   - Set `PUBLIC_DEMO_ONLY_MODE=false`
+   - Set `PERSONAL_WORKSPACE_ENABLED=true`
+   - Keep `MAX_CONCURRENT_INGESTIONS=1`, `MAX_CONCURRENT_INDEXING=1`, and conservative P4 limits (`PERSONAL_MAX_DOCUMENTS_PER_SESSION=2`, `PERSONAL_MAX_UPLOAD_BYTES=2097152`, `PERSONAL_MAX_SESSION_STORAGE_BYTES=4194304`, `PERSONAL_MAX_PDF_PAGES=20`, `PERSONAL_MAX_CHUNKS_PER_DOC=40`, `PERSONAL_SESSION_TTL_SECONDS=7200`, `PERSONAL_CHAT_TURN_LIMIT=5`, `GLOBAL_BUDGET_WINDOW_SECONDS=3600`, `GLOBAL_MAX_PERSONAL_SESSIONS_PER_WINDOW=20`, `GLOBAL_MAX_INGESTIONS_PER_WINDOW=30`).
+3. **Frontend (Vercel Hobby):** No new Vercel env vars are required; redeploy from `main` so `/api/v1/sessions/capabilities`, the dual landing cards (`Explore Demo` vs. `Study My Documents`), and personal upload controls are live under the existing `4.5 MB` Vercel proxy ceiling (`PROXY_MAX_UPLOAD_BYTES=4456448`).

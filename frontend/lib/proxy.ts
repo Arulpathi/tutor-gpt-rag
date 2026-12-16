@@ -50,7 +50,7 @@ export function isAllowedApiPath(segments: string[]): boolean {
     return first === "sessions" || first === "documents" || first === "conversations" || first === "chat";
   }
   if (segments.length === 2) {
-    if (first === "sessions" && second === "current") return true;
+    if (first === "sessions" && (second === "current" || second === "capabilities")) return true;
     if (first === "retrieval" && second === "search") return true;
     if ((first === "documents" || first === "conversations") && UUID_REGEX.test(second)) {
       return true;

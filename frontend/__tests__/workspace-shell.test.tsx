@@ -8,6 +8,7 @@ import type { DocumentResponse, SessionResponse } from "@/lib/api/types";
 
 const MOCK_SESSION: SessionResponse = {
   session_id: "sess-1",
+  mode: "personal",
   expires_at: "2026-12-16T10:00:00Z",
   csrf_token: "csrf-1",
   document_count: 1,
@@ -15,6 +16,12 @@ const MOCK_SESSION: SessionResponse = {
   max_documents: 5,
   max_storage_bytes: 26214400,
   max_upload_bytes: 10485760,
+  max_pdf_pages: 100,
+  max_chunks_per_doc: 600,
+  ai_questions_used: 0,
+  max_ai_questions: 20,
+  public_demo_only: false,
+  personal_workspace_enabled: true,
 };
 
 const MOCK_DOC: DocumentResponse = {
@@ -191,7 +198,29 @@ describe("WorkspaceShell deletion, session reset failures, and in-flight isolati
     expect(screen.queryByText(/RRF constant k = 60 is used for fusion/i)).toBeNull();
   });
 
-  it("displays progressive demo progress and offers Resume Synthetic Demo if interrupted mid-init", async () => {
+  it("displays progressive demo progress and offers Resume Demo Setup if interrupted mid-init", async () => {
+    vi.spyOn(apiClient, "getCapabilities").mockResolvedValue({
+      personal_workspace_enabled: true,
+      public_demo_only: false,
+      demo_limits: {
+        max_documents: 5,
+        max_upload_bytes: 4194304,
+        max_storage_bytes: 26214400,
+        max_pdf_pages: 100,
+        max_chunks_per_doc: 600,
+        ttl_seconds: 86400,
+        max_ai_questions: 20,
+      },
+      personal_limits: {
+        max_documents: 2,
+        max_upload_bytes: 2097152,
+        max_storage_bytes: 4194304,
+        max_pdf_pages: 20,
+        max_chunks_per_doc: 40,
+        ttl_seconds: 7200,
+        max_ai_questions: 5,
+      },
+    });
     vi.spyOn(apiClient, "getCurrentSession").mockRejectedValue(
       new ApiClientError("No session", { status: 401, errorCode: "UNAUTHORIZED" }),
     );
@@ -247,7 +276,7 @@ describe("WorkspaceShell deletion, session reset failures, and in-flight isolati
       });
 
     renderWorkspace();
-    const launchBtn = await screen.findByRole("button", { name: /Launch Synthetic Demo/i });
+    const launchBtn = await screen.findByRole("button", { name: /Explore Demo/i });
     fireEvent.click(launchBtn);
 
     await waitFor(() =>
@@ -258,12 +287,98 @@ describe("WorkspaceShell deletion, session reset failures, and in-flight isolati
     // Must NOT enter workspace before all 4 documents are ready
     expect(screen.queryByRole("heading", { name: "TutorGPT Workspace" })).toBeNull();
 
-    const resumeBtn = screen.getByRole("button", { name: /Resume Synthetic Demo/i });
+    const resumeBtn = screen.getByRole("button", { name: /Resume Demo Setup/i });
     fireEvent.click(resumeBtn);
 
     await waitFor(() =>
       expect(screen.getByRole("heading", { name: "TutorGPT Workspace" })).toBeInTheDocument(),
     );
     expect(initSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("supports Study My Documents mode when enabled and disables it cleanly in demo-only mode", async () => {
+    vi.spyOn(apiClient, "getCurrentSession").mockRejectedValue(
+      new ApiClientError("No session", { status: 401, errorCode: "UNAUTHORIZED" }),
+    );
+    vi.spyOn(apiClient, "listDocuments").mockResolvedValue({ items: [], total: 0 });
+    vi.spyOn(apiClient, "getCapabilities").mockResolvedValue({
+      personal_workspace_enabled: false,
+      public_demo_only: true,
+      demo_limits: {
+        max_documents: 5,
+        max_upload_bytes: 4194304,
+        max_storage_bytes: 26214400,
+        max_pdf_pages: 100,
+        max_chunks_per_doc: 600,
+        ttl_seconds: 86400,
+        max_ai_questions: 20,
+      },
+      personal_limits: {
+        max_documents: 2,
+        max_upload_bytes: 2097152,
+        max_storage_bytes: 4194304,
+        max_pdf_pages: 20,
+        max_chunks_per_doc: 40,
+        ttl_seconds: 7200,
+        max_ai_questions: 5,
+      },
+    });
+
+    const disabledView = renderWorkspace();
+    const disabledPersonalBtn = await screen.findByRole("button", {
+      name: /Personal Uploads Disabled/i,
+    });
+    expect(disabledPersonalBtn).toBeDisabled();
+    disabledView.unmount();
+
+    vi.spyOn(apiClient, "getCapabilities").mockResolvedValue({
+      personal_workspace_enabled: true,
+      public_demo_only: false,
+      demo_limits: {
+        max_documents: 5,
+        max_upload_bytes: 4194304,
+        max_storage_bytes: 26214400,
+        max_pdf_pages: 100,
+        max_chunks_per_doc: 600,
+        ttl_seconds: 86400,
+        max_ai_questions: 20,
+      },
+      personal_limits: {
+        max_documents: 2,
+        max_upload_bytes: 2097152,
+        max_storage_bytes: 4194304,
+        max_pdf_pages: 20,
+        max_chunks_per_doc: 40,
+        ttl_seconds: 7200,
+        max_ai_questions: 5,
+      },
+    });
+    const personalSess: SessionResponse = {
+      ...MOCK_SESSION,
+      mode: "personal",
+      max_documents: 2,
+      max_storage_bytes: 4194304,
+      max_upload_bytes: 2097152,
+      max_pdf_pages: 20,
+      max_chunks_per_doc: 40,
+      ai_questions_used: 0,
+      max_ai_questions: 5,
+      public_demo_only: false,
+      personal_workspace_enabled: true,
+    };
+    const createSpy = vi.spyOn(apiClient, "createSession").mockResolvedValue(personalSess);
+    vi.spyOn(apiClient, "getCurrentSession")
+      .mockRejectedValueOnce(new ApiClientError("No session", { status: 401 }))
+      .mockResolvedValue(personalSess);
+
+    renderWorkspace();
+    const studyBtn = await screen.findByRole("button", { name: /Study My Documents/i });
+    fireEvent.click(studyBtn);
+
+    await waitFor(() => expect(createSpy).toHaveBeenCalledWith("personal"));
+    await waitFor(() =>
+      expect(screen.getByText(/Upload and index a PDF to start studying/i)).toBeInTheDocument(),
+    );
+    expect(screen.getByText("AI Questions: 0/5")).toBeInTheDocument();
   });
 });
