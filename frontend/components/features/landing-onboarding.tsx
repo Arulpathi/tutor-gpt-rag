@@ -9,6 +9,8 @@ export interface LandingOnboardingProps {
   onStartDemo: () => void;
   onStartBlank: () => void;
   demoLoading: boolean;
+  demoProgressMessage?: string | null;
+  canResumeDemo?: boolean;
   blankLoading: boolean;
   errorMessage: string | null;
   noticeMessage?: string | null;
@@ -41,6 +43,8 @@ export function LandingOnboarding({
   onStartDemo,
   onStartBlank,
   demoLoading,
+  demoProgressMessage = null,
+  canResumeDemo = false,
   blankLoading,
   errorMessage,
   noticeMessage,
@@ -87,7 +91,11 @@ export function LandingOnboarding({
                 disabled={demoLoading || blankLoading}
               >
                 <Sparkles className="h-4 w-4" aria-hidden="true" />
-                {demoLoading ? "Initializing Synthetic Demo..." : "Launch Synthetic Demo"}
+                {demoLoading
+                  ? "Initializing Synthetic Demo..."
+                  : canResumeDemo
+                    ? "Resume Synthetic Demo"
+                    : "Launch Synthetic Demo"}
               </Button>
               <Button
                 variant="outline"
@@ -98,6 +106,16 @@ export function LandingOnboarding({
                 {blankLoading ? "Creating Session..." : "Start Blank Workspace"}
               </Button>
             </div>
+
+            {demoLoading && demoProgressMessage && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="mt-4 rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2.5 text-sm text-indigo-900 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-200"
+              >
+                {demoProgressMessage}
+              </div>
+            )}
 
             {noticeMessage && !errorMessage && (
               <div

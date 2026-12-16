@@ -84,15 +84,15 @@ export function resolveRequestBodyLimit(method: string, segments: string[]): num
 export function resolveUpstreamTimeoutMs(method: string, segments: string[]): number {
   const upper = method.toUpperCase();
   if (upper === "POST" && segments[0] === "documents" && segments[2] === "index") {
-    return 75_000; // Exceeds INDEXING_TIMEOUT_SECONDS=60 + ONNX warm load margin
+    return 135_000; // Accommodates Render Free wake + INDEXING_TIMEOUT_SECONDS=60 + ONNX load
   }
   if (
     upper === "POST" &&
     ((segments[0] === "documents" && segments.length === 1) || segments[0] === "chat")
   ) {
-    return 55_000; // Exceeds PARSER_TIMEOUT_SECONDS=30 and GROQ retry/repair chain
+    return 115_000; // Accommodates Render Free wake + PARSER_TIMEOUT_SECONDS=30 / Groq retry chain
   }
-  return 25_000; // Accommodates free-tier cold start / DB wake-up latency
+  return 95_000; // Accommodates Render Free cold start (~50-90s) / Neon wake-up latency
 }
 
 export function createUpstreamSignal(

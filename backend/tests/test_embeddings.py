@@ -156,3 +156,71 @@ def test_build_embedding_provider_factory() -> None:
 
     real_settings = Settings(app_env="test", embedding_provider="fastembed")
     assert isinstance(build_embedding_provider(real_settings), FastEmbedEmbeddingProvider)
+
+
+def test_fastembed_provider_serializes_concurrent_inference(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    import fastembed
+    import huggingface_hub
+
+    active_calls = 0
+    guard_lock = threading.Lock()
+
+    class _FakeArray:
+        def __init__(self, values: list[float]) -> None:
+            self._values = values
+
+        def tolist(self) -> list[float]:
+            return list(self._values)
+
+    class _NonReentrantTextEmbedding:
+        def __init__(self, **kwargs: object) -> None:
+            del kwargs
+
+        def passage_embed(self, texts: list[str], batch_size: int | None = None):
+            del batch_size
+            nonlocal active_calls
+            with guard_lock:
+                if active_calls > 0:
+                    raise RuntimeError("Already borrowed")
+                active_calls += 1
+            try:
+                time.sleep(0.02)
+                return [_FakeArray([1.0] + [0.0] * 383) for _ in texts]
+            finally:
+                with guard_lock:
+                    active_calls -= 1
+
+        def query_embed(self, query: str):
+            del query
+            nonlocal active_calls
+            with guard_lock:
+                if active_calls > 0:
+                    raise RuntimeError("Already borrowed")
+                active_calls += 1
+            try:
+                time.sleep(0.02)
+                return [_FakeArray([1.0] + [0.0] * 383)]
+            finally:
+                with guard_lock:
+                    active_calls -= 1
+
+    monkeypatch.setattr(fastembed, "TextEmbedding", _NonReentrantTextEmbedding)
+    monkeypatch.setattr(
+        huggingface_hub,
+        "snapshot_download",
+        lambda **_kwargs: "/tmp/fastembed-cache/pinned-snapshot",
+    )
+
+    provider = FastEmbedEmbeddingProvider(cache_dir="/tmp/fastembed-cache")
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        futures = [pool.submit(provider.embed_query, f"query {idx}") for idx in range(6)]
+        results = [fut.result() for fut in futures]
+
+    assert len(results) == 6
+    assert all(len(vec) == 384 for vec in results)

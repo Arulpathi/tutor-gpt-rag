@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { buildBackendAuthHeaders, getBackendBaseUrl } from "@/lib/proxy";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 45;
+export const maxDuration = 150;
 
 export async function GET() {
   const baseUrl = getBackendBaseUrl();
@@ -12,7 +12,7 @@ export async function GET() {
       headers: buildBackendAuthHeaders(),
       redirect: "manual",
       cache: "no-store",
-      signal: AbortSignal.timeout(35_000),
+      signal: AbortSignal.timeout(130_000),
     });
     const text = await upstream.text();
     return new NextResponse(text, {

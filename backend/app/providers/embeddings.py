@@ -98,6 +98,7 @@ class FastEmbedEmbeddingProvider(EmbeddingProvider):
         max_input_tokens: int = 512,
         query_prefix: str = "Represent this sentence for searching relevant passages: ",
         cache_dir: str | None = None,
+        threads: int | None = 1,
     ) -> None:
         self.model_name = model_name
         self.model_version = model_version
@@ -108,7 +109,9 @@ class FastEmbedEmbeddingProvider(EmbeddingProvider):
         self.max_input_tokens = max_input_tokens
         self.query_prefix = query_prefix
         self.cache_dir = cache_dir
+        self.threads = threads
         self._lock = threading.Lock()
+        self._infer_lock = threading.Lock()
         self._embedder: object | None = None
 
     def _get_embedder(self):
@@ -121,15 +124,26 @@ class FastEmbedEmbeddingProvider(EmbeddingProvider):
                 kwargs: dict[str, object] = {"model_name": self.model_name}
                 if self.cache_dir:
                     kwargs["cache_dir"] = self.cache_dir
+                if self.threads is not None:
+                    kwargs["threads"] = self.threads
                 if self.onnx_repo and self.onnx_revision:
                     from huggingface_hub import snapshot_download
 
-                    pinned_dir = snapshot_download(
-                        repo_id=self.onnx_repo,
-                        revision=self.onnx_revision,
-                        cache_dir=self.cache_dir,
-                        token=False,
-                    )
+                    try:
+                        pinned_dir = snapshot_download(
+                            repo_id=self.onnx_repo,
+                            revision=self.onnx_revision,
+                            cache_dir=self.cache_dir,
+                            token=False,
+                            local_files_only=True,
+                        )
+                    except FileNotFoundError:
+                        pinned_dir = snapshot_download(
+                            repo_id=self.onnx_repo,
+                            revision=self.onnx_revision,
+                            cache_dir=self.cache_dir,
+                            token=False,
+                        )
                     kwargs["specific_model_path"] = pinned_dir
                     kwargs["local_files_only"] = True
                 self._embedder = TextEmbedding(**kwargs)
@@ -141,16 +155,19 @@ class FastEmbedEmbeddingProvider(EmbeddingProvider):
         for text in texts:
             validate_token_budget(text, max_tokens=self.max_input_tokens)
         embedder = self._get_embedder()
-        raw_vecs = [
-            vec.tolist() for vec in embedder.passage_embed(list(texts), batch_size=self.batch_size)
-        ]
+        with self._infer_lock:
+            raw_vecs = [
+                vec.tolist()
+                for vec in embedder.passage_embed(list(texts), batch_size=self.batch_size)
+            ]
         return validate_and_normalize_vectors(raw_vecs, expected_dim=self.dimensions)
 
     def embed_query(self, query: str) -> list[float]:
         prefixed = apply_query_prefix(query, self.query_prefix)
         validate_token_budget(prefixed, max_tokens=self.max_input_tokens)
         embedder = self._get_embedder()
-        raw_vecs = [vec.tolist() for vec in embedder.query_embed(prefixed)]
+        with self._infer_lock:
+            raw_vecs = [vec.tolist() for vec in embedder.query_embed(prefixed)]
         validated = validate_and_normalize_vectors(raw_vecs, expected_dim=self.dimensions)
         return validated[0]
 

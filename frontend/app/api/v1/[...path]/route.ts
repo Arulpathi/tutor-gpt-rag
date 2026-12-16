@@ -15,8 +15,8 @@ import {
 } from "@/lib/proxy";
 
 export const dynamic = "force-dynamic";
-// Exceeds maximum indexing upstream timeout (75s) while remaining within Vercel Hobby Fluid Compute (300s).
-export const maxDuration = 90;
+// Exceeds maximum indexing upstream timeout (135s) while remaining within Vercel Hobby Fluid Compute (300s).
+export const maxDuration = 180;
 
 function jsonError(status: number, errorCode: string, message: string): NextResponse {
   return NextResponse.json(

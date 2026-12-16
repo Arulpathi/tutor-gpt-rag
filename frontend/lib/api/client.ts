@@ -184,15 +184,87 @@ export const apiClient = {
     return data;
   },
 
-  async initDemo(): Promise<DemoInitResponse> {
-    const data = await requestJson<DemoInitResponse>("/api/demo", {
-      method: "POST",
-      requireCsrf: Boolean(inMemoryCsrfToken),
-    });
-    if (data.session?.csrf_token) {
-      setInMemoryCsrfToken(data.session.csrf_token);
+  async initDemo(
+    onProgress?: (state: DemoInitResponse) => void,
+    options?: { retryDelayBaseMs?: number; pollDelayMs?: number },
+  ): Promise<DemoInitResponse> {
+    const retryDelayBaseMs = options?.retryDelayBaseMs ?? 3000;
+    const pollDelayMs = options?.pollDelayMs ?? 2000;
+    const isTransientFailure = (err: unknown): boolean =>
+      err instanceof ApiClientError
+        ? [429, 502, 503, 504].includes(err.status) || err.status === 0
+        : true;
+
+    const callDemoPhase = async (phase: "bootstrap" | "step"): Promise<DemoInitResponse> => {
+      const data = await requestJson<DemoInitResponse>("/api/demo", {
+        method: "POST",
+        requireCsrf: Boolean(inMemoryCsrfToken),
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ phase }),
+      });
+      if (data.session?.csrf_token) {
+        setInMemoryCsrfToken(data.session.csrf_token);
+      }
+      return data;
+    };
+
+    let state = await callDemoPhase("bootstrap");
+    onProgress?.(state);
+    if (state.completed !== false) {
+      return { ...state, completed: true };
     }
-    return data;
+
+    const MAX_DEMO_STEPS = 24;
+    const MAX_TRANSIENT_RETRIES_PER_STEP = 4;
+    let totalUploaded = state.uploaded_count ?? 0;
+    let totalIndexed = state.indexed_count ?? 0;
+
+    for (let stepIdx = 0; stepIdx < MAX_DEMO_STEPS && state.completed === false; stepIdx += 1) {
+      let stepResult: DemoInitResponse | null = null;
+      for (let attempt = 0; attempt <= MAX_TRANSIENT_RETRIES_PER_STEP; attempt += 1) {
+        try {
+          stepResult = await callDemoPhase("step");
+          break;
+        } catch (err) {
+          if (attempt >= MAX_TRANSIENT_RETRIES_PER_STEP || !isTransientFailure(err)) {
+            throw err;
+          }
+          const delayMs = Math.min(10_000, retryDelayBaseMs * (attempt + 1));
+          await new Promise((r) => setTimeout(r, delayMs));
+        }
+      }
+      if (!stepResult) {
+        break;
+      }
+      totalUploaded += stepResult.uploaded_count ?? 0;
+      totalIndexed += stepResult.indexed_count ?? 0;
+      state = {
+        ...stepResult,
+        uploaded_count: totalUploaded,
+        indexed_count: totalIndexed,
+      };
+      onProgress?.(state);
+
+      if (state.completed !== false) {
+        return { ...state, completed: true };
+      }
+      if (
+        (stepResult.uploaded_count ?? 0) === 0 &&
+        (stepResult.indexed_count ?? 0) === 0 &&
+        stepResult.current_document &&
+        ["uploaded", "parsing", "indexing"].includes(stepResult.current_document.status)
+      ) {
+        await new Promise((r) => setTimeout(r, pollDelayMs));
+      }
+    }
+
+    if (state.completed === false) {
+      throw new ApiClientError(
+        `Sample initialization paused at ${state.ready_count ?? 0}/${state.total_count ?? 4} ready documents. Your session is saved — click Resume to finish.`,
+        { status: 504, errorCode: "DEMO_INIT_INCOMPLETE" },
+      );
+    }
+    return state;
   },
 
   async listDocuments(): Promise<DocumentListResponse> {

@@ -40,6 +40,8 @@ export function WorkspaceShell() {
   const [landingError, setLandingError] = useState<string | null>(null);
   const [landingNotice, setLandingNotice] = useState<string | null>(null);
   const [demoLoading, setDemoLoading] = useState(false);
+  const [demoProgressMessage, setDemoProgressMessage] = useState<string | null>(null);
+  const [canResumeDemo, setCanResumeDemo] = useState(false);
   const [blankLoading, setBlankLoading] = useState(false);
 
   const sessionGenerationRef = useRef(0);
@@ -158,6 +160,8 @@ export function WorkspaceShell() {
     setPendingConsentQuery(null);
     setChatError(null);
     setLastFailedQuery(null);
+    setCanResumeDemo(false);
+    setDemoProgressMessage(null);
     setMobileSidebarOpen(false);
     setEvidenceOpen(false);
     setLandingError(null);
@@ -186,20 +190,49 @@ export function WorkspaceShell() {
     setLandingError(null);
     setLandingNotice(null);
     setDemoLoading(true);
+    setDemoProgressMessage("Establishing isolated workspace session...");
+    const latestProgress: { current: { readyCount: number; totalCount: number } | null } = {
+      current: null,
+    };
     try {
-      if (!hasSession) {
+      if (!hasSession && !canResumeDemo) {
         sessionGenerationRef.current += 1;
         deletedDocIdsRef.current.clear();
         deletedConvIdsRef.current.clear();
       }
-      const result = await apiClient.initDemo();
+      const result = await apiClient.initDemo((progressState) => {
+        const readyCount = progressState.ready_count ?? 0;
+        const totalCount = progressState.total_count ?? 4;
+        latestProgress.current = { readyCount, totalCount };
+        if (progressState.session?.session_id) {
+          setCanResumeDemo(progressState.completed === false);
+        }
+        if (progressState.completed) {
+          setDemoProgressMessage(`All ${totalCount} synthetic documents are ready.`);
+        } else if (progressState.current_document) {
+          setDemoProgressMessage(
+            `Preparing sample corpus (${readyCount}/${totalCount} ready): ${progressState.current_document.filename} (${progressState.current_document.status})...`,
+          );
+        } else {
+          setDemoProgressMessage(`Session established (${readyCount}/${totalCount} ready)...`);
+        }
+      });
+      setCanResumeDemo(false);
       setSampleQuestions(result.sample_questions);
       setHasSession(true);
       await queryClient.invalidateQueries();
     } catch (err) {
-      setLandingError(mapFriendlyErrorMessage(err));
+      const baseMsg = mapFriendlyErrorMessage(err);
+      if (latestProgress.current) {
+        setLandingError(
+          `Demo setup paused (${latestProgress.current.readyCount}/${latestProgress.current.totalCount} ready): ${baseMsg} Your session cookie is preserved — click Resume Synthetic Demo to continue.`,
+        );
+      } else {
+        setLandingError(baseMsg);
+      }
     } finally {
       setDemoLoading(false);
+      setDemoProgressMessage(null);
     }
   };
 
@@ -424,6 +457,8 @@ export function WorkspaceShell() {
         onStartDemo={() => void handleStartDemo()}
         onStartBlank={() => void handleStartBlank()}
         demoLoading={demoLoading}
+        demoProgressMessage={demoProgressMessage}
+        canResumeDemo={canResumeDemo}
         blankLoading={blankLoading}
         errorMessage={landingError}
         noticeMessage={landingNotice}
