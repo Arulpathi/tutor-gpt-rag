@@ -7,6 +7,8 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import httpx
+from backend.app.storage.database import Base
+from backend.tests.pdf_fixtures import make_digital_pdf_bytes
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -20,14 +22,12 @@ from backend.app.providers.llm import (
 )
 from backend.app.rag import chat_service as chat_service_mod
 from backend.app.rag import citation_verifier as citation_verifier_mod
-from backend.app.storage.database import Base
 from backend.app.storage.models import (
     ConversationMessageRecord,
     ConversationRecord,
     SessionRecord,
     utc_now,
 )
-from backend.tests.pdf_fixtures import make_digital_pdf_bytes
 
 
 def _build_chat_app(tmp_path: Path, **overrides: object):
@@ -700,3 +700,63 @@ def test_concurrent_same_conversation_turns_rejected_cleanly(tmp_path: Path) -> 
             s1 = f1.result(timeout=2.0)
 
         assert sorted([s1, s2]) == [200, 409]
+
+
+def test_strict_groq_rejection_recovers_with_budgeted_json_mode(tmp_path: Path) -> None:
+    formats: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        data = json.loads(request.content)
+        formats.append(data["response_format"]["type"])
+        if len(formats) == 1:
+            return httpx.Response(400, json={"error": {"code": "json_validate_failed"}})
+        content = json.dumps(
+            {
+                "status": "answered",
+                "segments": [
+                    {
+                        "claim": "RRF uses k = 60.",
+                        "citations": [
+                            {"evidence_id": "E1", "quote": "Reciprocal Rank Fusion k = 60"}
+                        ],
+                    }
+                ],
+            }
+        )
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    app = _build_chat_app(
+        tmp_path,
+        llm_provider="groq",
+        groq_max_retries=1,
+        llm_server_outbound_limit=10,
+        llm_daily_outbound_limit=2,
+        llm_minute_outbound_limit=6,
+    )
+    app.state.llm_provider = GroqLLMProvider(
+        api_key="test-key",
+        client=httpx.Client(
+            transport=httpx.MockTransport(handler), base_url="https://api.groq.com/openai/v1"
+        ),
+    )
+    with TestClient(app) as client:
+        csrf = client.post("/api/v1/sessions").json()["csrf_token"]
+        _setup_indexed_doc(client, csrf, ["Reciprocal Rank Fusion k = 60."])
+        payload = {
+            "query": "Reciprocal Rank Fusion k = 60",
+            "external_processing_consented": True,
+            "allow_retrieval_fallback": False,
+        }
+        response = client.post("/api/v1/chat", json=payload, headers={"X-CSRF-Token": csrf})
+        assert response.status_code == 200
+        assert response.json()["answer_status"] == "answered"
+        assert response.json()["external_http_attempts"] == 2
+        assert response.json()["retry_attempts"] == 1
+        assert formats == ["json_schema", "json_object"]
+        assert client.get("/api/v1/sessions/current").json()["ai_questions_used"] == 1
+
+        # Both attempts counted toward daily budget, no question lost when denied.
+        denied = client.post("/api/v1/chat", json=payload, headers={"X-CSRF-Token": csrf})
+        assert denied.status_code == 429
+        assert client.get("/api/v1/sessions/current").json()["ai_questions_used"] == 1
+        assert len(formats) == 2

@@ -22,7 +22,7 @@ const WORKFLOW_STEPS = [
   {
     icon: FileUp,
     title: "1. Add Study PDFs",
-    detail: "Explore 4 sample documents or upload up to 2 personal digital PDFs (2 MiB, 20 pages each).",
+    detail: "Explore the sample documents or add your own digital study PDFs within your workspace limits.",
   },
   {
     icon: Database,
@@ -128,7 +128,7 @@ export function LandingOnboarding({
                   <p className="mt-1.5 text-xs text-[var(--text-secondary)] leading-relaxed">
                     {personalWorkspaceEnabled
                       ? personalSummaryText ||
-                        "Upload up to 2 digital PDFs (max 2 MiB, 20 pages, 40 chunks each). Includes 5 AI questions and a 2-hour temporary session."
+                        "Upload digital PDFs and ask grounded questions in an isolated temporary workspace."
                       : "Personal PDF uploads are disabled in this demo-only deployment. Use Explore Demo to try the complete workflow."}
                   </p>
                 </div>
@@ -153,7 +153,7 @@ export function LandingOnboarding({
               <p>
                 <strong className="text-[var(--text-primary)]">Temporary workspace:</strong>{" "}
                 Uploaded PDFs are processed into stored text chunks for your isolated session.
-                Personal sessions expire after 2 hours; expired data is cleaned up when the server is
+                Personal sessions expire at the displayed time; expired data is cleaned up when the server is
                 running. Reset Session deletes your active workspace. Excerpts go to Groq only with
                 your consent. Do not upload confidential or private files.
               </p>

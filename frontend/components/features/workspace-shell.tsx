@@ -275,6 +275,14 @@ export function WorkspaceShell() {
         setIndexingDocIds((prev) => [...prev, uploaded.id]);
         try {
           await apiClient.indexDocument(uploaded.id);
+        } catch (err) {
+          // The PDF was already uploaded; retry the index on the existing
+          // document instead of trying to upload identical content again.
+          setChatError({
+            message: `PDF uploaded. Indexing could not finish: ${mapFriendlyErrorMessage(err)} Use Build Search Index or Retry Indexing on the document.`,
+            isSessionExpired: err instanceof ApiClientError && err.isSessionExpired,
+            isRateLimited: err instanceof ApiClientError && err.isRateLimited,
+          });
         } finally {
           setIndexingDocIds((prev) => prev.filter((id) => id !== uploaded.id));
           await invalidateWorkspace();
@@ -467,7 +475,7 @@ export function WorkspaceShell() {
   if (!hasSession) {
     const personalLimits = capabilities?.personal_limits;
     const personalSummary = personalLimits
-      ? `Upload up to ${personalLimits.max_documents} digital PDFs (max ${formatBytes(personalLimits.max_upload_bytes)}, ${personalLimits.max_pdf_pages} pages, ${personalLimits.max_chunks_per_doc} chunks each). Includes ${personalLimits.max_ai_questions} AI questions and a 2-hour temporary workspace.`
+      ? `Upload up to ${personalLimits.max_documents} digital PDFs (max ${formatBytes(personalLimits.max_upload_bytes)}, ${personalLimits.max_pdf_pages} pages, ${personalLimits.max_chunks_per_doc} chunks each). Includes ${personalLimits.max_ai_questions} AI questions and a ${Math.round(personalLimits.ttl_seconds / 3600 * 10) / 10}-hour temporary workspace.`
       : null;
 
     return (

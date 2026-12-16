@@ -4,7 +4,7 @@ import React, { useId, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, FileText, Loader2, RefreshCw, Trash2, UploadCloud } from "lucide-react";
 import { Badge, Button, ConfirmDialog } from "@/components/ui/primitives";
 import type { DocumentResponse, SessionResponse } from "@/lib/api/types";
-import { cn, formatBytes } from "@/lib/utils";
+import { cn, formatBytes, formatExpiryWithTimezone } from "@/lib/utils";
 
 const MAX_CLIENT_UPLOAD_BYTES = 10 * 1024 * 1024;
 
@@ -57,9 +57,12 @@ export function DocumentLibrary({
   const maxChunksPerDoc = session?.max_chunks_per_doc ?? 600;
   const isPersonalMode = session?.mode === "personal";
   const uploadsBlocked = Boolean(session?.public_demo_only || session?.mode === "demo");
+  const quotaReached = Boolean(session && session.document_count >= session.max_documents);
+  const storageRemaining = session ? Math.max(0, session.max_storage_bytes - session.storage_used_bytes) : 0;
+  const uploadDisabled = !session || uploadsBlocked || quotaReached || storageRemaining === 0 || uploadPercent !== null || indexingDocIds.length > 0;
 
   const handleSelectedFile = async (file: File | undefined) => {
-    if (!file) return;
+    if (!file || uploadDisabled) return;
     setClientError(null);
     setFailedFile(null);
 
@@ -73,6 +76,11 @@ export function DocumentLibrary({
     }
     if (file.size > maxUploadBytes) {
       setClientError(`File exceeds the ${formatBytes(maxUploadBytes)} upload limit.`);
+      return;
+    }
+
+    if (file.size > storageRemaining) {
+      setClientError(`Only ${formatBytes(storageRemaining)} of workspace storage remains. Delete an unneeded document or choose a smaller PDF.`);
       return;
     }
 
@@ -114,7 +122,9 @@ export function DocumentLibrary({
       </div>
 
       {/* Drag & drop + native accessible file input (disabled cleanly in demo mode) */}
-      {uploadsBlocked ? (
+      {!session ? (
+        <p role="status" className="text-xs text-[var(--text-secondary)]">Loading workspace limits…</p>
+      ) : uploadsBlocked ? (
         <div
           role="note"
           className="rounded-xl border border-amber-300/70 bg-amber-50/70 p-3 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200 leading-relaxed"
@@ -122,19 +132,19 @@ export function DocumentLibrary({
           <strong>Public Demo Mode:</strong>{" "}
           {session?.personal_workspace_enabled
             ? "This Demo session is locked to the 4 curated sample PDFs. Reset your session and select Study My Documents to upload your own PDFs."
-            : "Uploads are restricted strictly to the 4 curated synthetic sample PDFs (`PUBLIC_DEMO_ONLY_MODE=true`). Arbitrary public PDF uploads are disabled to protect free-tier resources."}
+            : "This deployment supports the four curated sample PDFs. Personal uploads are currently unavailable."}
         </div>
       ) : (
         <div
           onDragOver={(e) => {
             e.preventDefault();
-            setDragActive(true);
+            if (!uploadDisabled) setDragActive(true);
           }}
           onDragLeave={() => setDragActive(false)}
           onDrop={(e) => {
             e.preventDefault();
             setDragActive(false);
-            void handleSelectedFile(e.dataTransfer.files?.[0]);
+            if (!uploadDisabled) void handleSelectedFile(e.dataTransfer.files?.[0]);
           }}
           className={cn(
             "rounded-xl border border-dashed p-3 text-center transition-colors",
@@ -149,12 +159,13 @@ export function DocumentLibrary({
             type="file"
             accept=".pdf,application/pdf"
             className="sr-only"
+            disabled={uploadDisabled}
             onChange={(e) => void handleSelectedFile(e.target.files?.[0])}
           />
-          <label htmlFor={inputId} className="flex flex-col items-center gap-1 cursor-pointer py-1">
+          <label htmlFor={inputId} className={cn("flex flex-col items-center gap-1 py-1", uploadDisabled ? "cursor-not-allowed opacity-60" : "cursor-pointer")}>
             <UploadCloud className="h-5 w-5 text-[var(--accent-primary)]" aria-hidden="true" />
             <span className="text-xs font-medium text-[var(--text-primary)]">
-              Drop PDF here or <span className="text-[var(--accent-primary)] underline">browse</span>
+              {quotaReached ? "Document limit reached" : storageRemaining === 0 ? "Storage limit reached" : uploadPercent !== null || indexingDocIds.length > 0 ? "Processing document…" : <>Drop PDF here or <span className="text-[var(--accent-primary)] underline">browse</span></>}
             </span>
             <span className="text-[11px] text-[var(--text-secondary)]">
               Digital PDF · Max {formatBytes(maxUploadBytes)} · {maxPdfPages} pages · {maxChunksPerDoc} chunks
@@ -163,10 +174,13 @@ export function DocumentLibrary({
 
           {isPersonalMode && (
             <p className="mt-1.5 text-[10px] text-[var(--text-secondary)] leading-snug">
-              2-hour temporary session · Do not upload confidential files.
+              Expires {formatExpiryWithTimezone(session.expires_at)} · Do not upload confidential files.
             </p>
           )}
 
+          {(quotaReached || storageRemaining === 0) && (
+            <p role="status" className="mt-2 text-[11px] text-[var(--text-secondary)]">Delete a document to free space before uploading another PDF.</p>
+          )}
           {uploadPercent !== null && (
             <div className="mt-2 space-y-1">
               <div className="flex justify-between text-[11px] text-[var(--text-secondary)]">
@@ -193,6 +207,7 @@ export function DocumentLibrary({
               variant="outline"
               size="sm"
               className="w-full"
+              disabled={uploadDisabled}
               onClick={() => void handleSelectedFile(failedFile)}
             >
               <RefreshCw className="h-3 w-3" aria-hidden="true" />

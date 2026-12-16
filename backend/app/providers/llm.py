@@ -1,6 +1,7 @@
 """Modular LLM provider interface, Groq OpenAI-compatible HTTP client, and Fake test provider."""
 
 import json
+import logging
 import math
 import re
 import threading
@@ -11,9 +12,11 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 import httpx
+from backend.app.core.errors import AppError
 
 from backend.app.core.config import Settings
-from backend.app.core.errors import AppError
+
+logger = logging.getLogger(__name__)
 
 _EVIDENCE_BLOCK_RE = re.compile(
     r'<evidence id="(E\d+)"[^>]*>\s*(.*?)\s*</evidence>',
@@ -127,7 +130,7 @@ class ProviderRateLimitError(LLMProviderError):
             message,
             status_code=429,
             error_code="LLM_PROVIDER_RATE_LIMITED",
-            retryable=True,
+            retryable=False,
         )
 
 
@@ -150,6 +153,18 @@ class ProviderModelUnavailableError(LLMProviderError):
             status_code=502,
             error_code="LLM_MODEL_UNAVAILABLE",
             retryable=False,
+        )
+
+
+class ProviderStructuredOutputError(LLMProviderError):
+    """A strict-output request was rejected; the caller may try JSON object mode once."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Groq rejected strict structured output.",
+            status_code=502,
+            error_code="LLM_STRUCTURED_OUTPUT_REJECTED",
+            retryable=True,
         )
 
 
@@ -180,6 +195,7 @@ class LLMGenerationRequest:
     response_json_schema: dict[str, Any]
     temperature: float = 0.1
     max_tokens: int = 700
+    prefer_json_object: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -252,7 +268,9 @@ class GroqLLMProvider(LLMProvider):
             raise ProviderUnavailableError("GROQ_API_KEY is not configured.")
 
         caps = SUPPORTED_GROQ_MODELS.get(self.model_name)
-        use_strict_schema = bool(caps and caps.supports_json_schema_strict)
+        use_strict_schema = bool(
+            caps and caps.supports_json_schema_strict and not request.prefer_json_object
+        )
         if use_strict_schema:
             response_format: dict[str, Any] = {
                 "type": "json_schema",
@@ -265,13 +283,17 @@ class GroqLLMProvider(LLMProvider):
         else:
             response_format = {"type": "json_object"}
 
-        payload = {
+        payload: dict[str, Any] = {
             "model": self.model_name,
             "messages": [{"role": m.role, "content": m.content} for m in request.messages],
             "temperature": request.temperature,
             "max_completion_tokens": request.max_tokens,
             "response_format": response_format,
         }
+        # GPT-OSS includes reasoning in its completion allowance. Keep the
+        # effort low for bounded, citation-grounded extraction tasks.
+        if self.model_name in ("openai/gpt-oss-20b", "openai/gpt-oss-120b"):
+            payload["reasoning_effort"] = "low"
         headers = {
             "Authorization": f"Bearer {self._api_key.strip()}",
             "Content-Type": "application/json",
@@ -288,6 +310,53 @@ class GroqLLMProvider(LLMProvider):
 
         latency_ms = round((time.perf_counter() - started) * 1000.0, 2)
 
+        if resp.status_code != 200:
+            # Never log provider messages or failed_generation: they can echo
+            # prompts, document text, or user content. Classify only known codes.
+            try:
+                error = resp.json().get("error", {})
+                upstream_code = error.get("code") if isinstance(error, dict) else None
+            except (ValueError, AttributeError, TypeError):
+                upstream_code = None
+            safe_code = (
+                upstream_code
+                if isinstance(upstream_code, str)
+                and upstream_code
+                in {
+                    "json_validate_failed",
+                    "invalid_json_schema",
+                    "invalid_request_error",
+                    "context_length_exceeded",
+                    "model_not_found",
+                    "model_decommissioned",
+                    "rate_limit_exceeded",
+                    "invalid_api_key",
+                    "tool_use_failed",
+                }
+                else "unclassified"
+            )
+            logger.warning(
+                "Groq request rejected status=%s response_format=%s provider_code=%s",
+                resp.status_code,
+                response_format["type"],
+                safe_code,
+            )
+            # A single caller-budgeted downgrade is safe: JSON and quotes are
+            # still verified locally. Do not misclassify 404/429/auth or known
+            # model/context errors; retrying those immediately is not useful.
+            if (
+                resp.status_code == 400
+                and use_strict_schema
+                and safe_code
+                not in {
+                    "context_length_exceeded",
+                    "model_not_found",
+                    "model_decommissioned",
+                    "invalid_api_key",
+                    "rate_limit_exceeded",
+                }
+            ):
+                raise ProviderStructuredOutputError()
         if resp.status_code == 429:
             raise ProviderRateLimitError()
         if resp.status_code in (401, 403):

@@ -4,18 +4,18 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from fastapi.testclient import TestClient
-
-from backend.app.core.config import Settings
 from backend.app.core.security import ensure_utc
-from backend.app.main import create_app
-from backend.app.providers.llm import LLMGenerationRequest, LLMGenerationResponse, LLMProvider
 from backend.app.storage.database import Base
 from backend.tests.pdf_fixtures import (
     make_digital_pdf_bytes,
     make_encrypted_pdf_bytes,
     make_image_only_pdf_bytes,
 )
+from fastapi.testclient import TestClient
+
+from backend.app.core.config import Settings
+from backend.app.main import create_app
+from backend.app.providers.llm import LLMGenerationRequest, LLMGenerationResponse, LLMProvider
 
 
 def _build_p4_app(tmp_path: Path, **overrides: object):
@@ -596,3 +596,31 @@ def test_constrained_processing_profile_shares_heavy_work_slot(tmp_path: Path) -
     assert app.state.ingestion_semaphore is app.state.indexing_semaphore
     assert app.state.ingestion_semaphore is app.state.retrieval_semaphore
     assert app.state.ingestion_semaphore is app.state.llm_semaphore
+
+
+def test_p41_capacity_configuration_and_new_session_expiry(tmp_path: Path) -> None:
+    app, _ = _build_p4_app(
+        tmp_path,
+        personal_max_documents_per_session=4,
+        personal_max_upload_bytes=3 * 1024 * 1024,
+        personal_max_session_storage_bytes=12 * 1024 * 1024,
+        personal_max_pdf_pages=30,
+        personal_max_chunks_per_doc=60,
+        personal_session_ttl_seconds=21600,
+        personal_chat_turn_limit=10,
+    )
+    with TestClient(app) as client:
+        personal = client.get("/api/v1/sessions/capabilities").json()["personal_limits"]
+        assert personal == {
+            "max_documents": 4,
+            "max_upload_bytes": 3 * 1024 * 1024,
+            "max_storage_bytes": 12 * 1024 * 1024,
+            "max_pdf_pages": 30,
+            "max_chunks_per_doc": 60,
+            "ttl_seconds": 21600,
+            "max_ai_questions": 10,
+        }
+        session = client.post("/api/v1/sessions", json={"mode": "personal"}).json()
+        expiry = datetime.fromisoformat(session["expires_at"])
+        remaining = (ensure_utc(expiry) - ensure_utc(datetime.now().astimezone())).total_seconds()
+        assert 21595 <= remaining <= 21600
