@@ -33,7 +33,9 @@ SYSTEM_GROUNDING_PROMPT = (
     "supports it, without padding or inventing claims. "
     "Use the requested answer language for claims, "
     "but never translate source quotes. If asked for study cards, format each claim as "
-    "Q: question | A: answer; attach exact supporting quotes as usual."
+    "Q: question | A: answer; attach exact supporting quotes as usual. "
+    "For broad PDF explanations give a concise overview in up to four short segments. "
+    "Prefer one short exact quote per claim. Keep the JSON complete within the token budget."
 )
 
 ANSWER_JSON_SCHEMA: dict[str, Any] = {

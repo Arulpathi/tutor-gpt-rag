@@ -521,7 +521,7 @@ def test_standalone_greetings_do_not_require_consent_or_consume_ai_quota(tmp_pat
         session = client.post("/api/v1/sessions").json()
         headers = {"X-CSRF-Token": session["csrf_token"]}
         _setup_indexed_doc(client, session["csrf_token"], ["CMM defines five maturity levels."])
-        for greeting in ("hi", "hey!", "hello", "thank you"):
+        for greeting in ("hi", "hey!", "hello", "thank you", "namaste", "vanakkam"):
             response = client.post("/api/v1/chat", json={"query": greeting}, headers=headers)
             assert response.status_code == 422
             assert response.json()["error_code"] == "NON_DOCUMENT_GREETING"
@@ -904,3 +904,33 @@ def test_strict_groq_rejection_recovers_with_budgeted_json_mode(tmp_path: Path) 
         assert denied.status_code == 429
         assert client.get("/api/v1/sessions/current").json()["ai_questions_used"] == 1
         assert len(formats) == 2
+
+
+def test_bad_json_shows_only_real_source_passages(tmp_path: Path) -> None:
+    app = _build_chat_app(tmp_path, llm_provider="groq", groq_max_retries=0)
+    app.state.llm_provider = GroqLLMProvider(
+        api_key="test-key",
+        model_name="openai/gpt-oss-20b",
+        client=httpx.Client(
+            transport=httpx.MockTransport(
+                lambda _: httpx.Response(
+                    200, json={"choices": [{"message": {"content": "bad model output"}}]}
+                )
+            ),
+            base_url="https://api.groq.com/openai/v1",
+        ),
+    )
+    with TestClient(app) as client:
+        csrf = client.post("/api/v1/sessions").json()["csrf_token"]
+        _setup_indexed_doc(client, csrf, ["Project planning covers scope and effort."])
+        body = client.post(
+            "/api/v1/chat",
+            headers={"X-CSRF-Token": csrf},
+            json={
+                "query": "Explain the project planning PDF",
+                "external_processing_consented": True,
+            },
+        ).json()
+        assert body["answer_status"] == "retrieval_only_fallback"
+        assert "Project planning" in body["citations"][0]["excerpt"]
+        assert "bad model output" not in str(body)

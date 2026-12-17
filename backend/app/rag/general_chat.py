@@ -44,7 +44,8 @@ SYSTEM_PROMPT = (
     "Use readable Markdown and concise explanations."
 )
 _GREETING = re.compile(
-    r"(?:hi|he|hey|hello|good (?:morning|afternoon|evening)|thanks|thank you|வணக்கம்|नमस्ते)[!. ]*",
+    r"(?:hi|he|hey|hello|good (?:morning|afternoon|evening)|thanks|thank you|வணக்கம்|नमस्ते|"
+    r"namaste|namaskar|vanakkam|vanakam|nandri|நன்றி|धन्यवाद|dhanyavad)[!.?🙏 ]*",
     re.IGNORECASE,
 )
 
@@ -360,11 +361,17 @@ def _run_turn(
 
     attempts = 0
     provider, model = "local", "greeting" if greeting else "unavailable"
+    greeting_language = payload.answer_language
+    if greeting_language == "auto":
+        if re.match(r"^(namas|dhany|[ऀ-ॿ])", payload.query, re.I):
+            greeting_language = "hi"
+        elif re.match(r"^(vana|nandri|[஀-௿])", payload.query, re.I):
+            greeting_language = "ta"
     answer = {
         "ta": ("வணக்கம்! எந்தத் தலைப்பைப் பற்றியும் கேளுங்கள். PDF ஆவணங்களைக் கற்க Ask PDFs தேர்வு செய்யுங்கள்."),
         "hi": "नमस्ते! किसी भी विषय के बारे में पूछें या दस्तावेज़ पढ़ने के लिए Ask PDFs चुनें।",
     }.get(
-        payload.answer_language,
+        greeting_language,
         (
             "Hi! Ask me about any topic, or switch to Ask PDFs "
             "for cited answers from your documents."

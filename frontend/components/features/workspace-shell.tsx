@@ -417,6 +417,15 @@ export function WorkspaceShell() {
       consented?: boolean;
       sessionGeneration: number;
     }) => {
+      const normalize = (text:string) => " " + text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu," ").trim() + " ";
+      const question = normalize(vars.queryText);
+      const ready = (documentsQuery.data?.items ?? []).filter(d=>d.status==="ready");
+      const named = ready.filter(d=>{
+        const name=normalize(d.filename.replace(/\.pdf$/i,""));
+        return name.trim().length >= 3 && question.includes(name);
+      });
+      const scope = selectedDocIds.length ? selectedDocIds : named.length===1 ? [named[0].id] : null;
+      if (chatMode === "documents" && scope && !selectedDocIds.length) setSelectedDocIds(scope);
       return apiClient.sendChatTurn({
         conversation_id: activeConvId,
         query: vars.queryText,
@@ -424,7 +433,7 @@ export function WorkspaceShell() {
         answer_language: answerLanguage,
         general_processing_consented: chatMode === "general" && (vars.consented ?? generalConsented),
         allow_general_fallback: chatMode === "general" && generalFallback,
-        document_ids: chatMode === "general" ? null : (selectedDocIds.length > 0 ? selectedDocIds : null),
+        document_ids: chatMode === "general" ? null : (scope ?? (ready.length ? ready.map(d=>d.id) : null)),
         retrieval_mode: retrievalMode,
         top_k: 5,
         external_processing_consented: chatMode === "documents" && (vars.consented ?? externalConsented),
@@ -596,7 +605,9 @@ export function WorkspaceShell() {
         session={sessionQuery.data ?? null}
         onSelectConversation={(id) => {
           if (sendChatMutation.isPending || consentDialogOpen) return;
-          setChatMode(conversations.find((item) => item.id === id)?.chat_mode ?? "documents");
+          const target = conversations.find(item=>item.id===id);
+          setChatMode(target?.chat_mode ?? "documents");
+          setSelectedDocIds((target?.selected_document_ids ?? []).filter(id=>readyDocuments.some(doc=>doc.id===id)));
           setActiveConvId(id);
           setLastFailedQuery(null);
           setDrawerCitations([]);

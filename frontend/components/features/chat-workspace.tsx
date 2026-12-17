@@ -84,7 +84,7 @@ function renderStatusBadge(msg: ConversationMessageResponse) {
   }
 }
 
-const GREETING_RE = /^(?:hi|he|hey|hello|good\s+(?:morning|afternoon|evening)|thanks|thank\s+you|வணக்கம்|नमस्ते)\s*[!.]*$/i;
+const GREETING_RE = /^(?:hi|he|hey|hello|good\s+(?:morning|afternoon|evening)|thanks|thank\s+you|வணக்கம்|नमस्ते|namaste|namaskar|vanakkam|vanakam|nandri|நன்றி|धन्यवाद|dhanyavad)\s*[!.?🙏 ]*$/i;
 
 export function ChatWorkspace({
   messages,
@@ -120,7 +120,7 @@ export function ChatWorkspace({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [openDiagIds, setOpenDiagIds] = useState<Record<string, boolean>>({});
   const [searchingRetrievalOnly, setSearchingRetrievalOnly] = useState(false);
-  const [localGreeting, setLocalGreeting] = useState(false);
+  const [localGreeting, setLocalGreeting] = useState("");
   const [exportError, setExportError] = useState(false);
   const [exporting, setExporting] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
@@ -150,11 +150,11 @@ export function ChatWorkspace({
     if (GREETING_RE.test(clean)) {
       setDraft("");
       if (isGeneral) { pinnedBottom.current = true; await onSendQuery(clean); }
-      else setLocalGreeting(true);
+      else { pinnedBottom.current = true; setLocalGreeting(clean); }
       return;
     }
     if (!canAsk || quotaExhausted) return;
-    setLocalGreeting(false);
+    setLocalGreeting("");
     pinnedBottom.current = true;
     setDraft("");
     await onSendQuery(clean);
@@ -192,8 +192,8 @@ export function ChatWorkspace({
         <div className="flex flex-wrap items-center gap-2">
           {onChangeChatMode && (
             <div className="inline-flex rounded-lg border border-[var(--border-subtle)] p-0.5" aria-label="Chat mode">
-              <Button size="sm" variant={isGeneral ? "primary" : "ghost"} disabled={sending} onClick={() => { setDraft(""); setLocalGreeting(false); onChangeChatMode("general"); }}>General Chat</Button>
-              <Button size="sm" variant={!isGeneral ? "primary" : "ghost"} disabled={sending} onClick={() => { setDraft(""); setLocalGreeting(false); onChangeChatMode("documents"); }}>Ask PDFs</Button>
+              <Button size="sm" variant={isGeneral ? "primary" : "ghost"} disabled={sending} onClick={() => { setDraft(""); setLocalGreeting(""); onChangeChatMode("general"); }}>General Chat</Button>
+              <Button size="sm" variant={!isGeneral ? "primary" : "ghost"} disabled={sending} onClick={() => { setDraft(""); setLocalGreeting(""); onChangeChatMode("documents"); }}>Ask PDFs</Button>
             </div>
           )}
           {!isGeneral && <>
@@ -224,8 +224,8 @@ export function ChatWorkspace({
         <div className="flex flex-wrap items-center gap-2">
         {onChangeAnswerLanguage && <label className="flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2 py-1.5" title="Answer language; source quotes remain in their original language">
           <Languages className="h-4 w-4" aria-hidden="true"/>
-          <select aria-label="Answer language" value={answerLanguage} onChange={e=>onChangeAnswerLanguage(e.target.value as "auto"|"en"|"ta"|"hi")} className="bg-transparent text-xs" disabled={sending}>
-            <option value="auto">Auto language</option><option value="en">English</option><option value="ta">தமிழ்</option><option value="hi">हिन्दी</option>
+          <select aria-label="Answer language" title="Choose the language for AI answers. Source quotes stay in the original language." value={answerLanguage} onChange={e=>onChangeAnswerLanguage(e.target.value as "auto"|"en"|"ta"|"hi")} className="bg-transparent text-xs" disabled={sending}>
+            <option value="auto">Auto · match question</option><option value="en">English</option><option value="ta">தமிழ்</option><option value="hi">हिन्दी</option>
           </select>
         </label>}
         {onExportConversation && messages.length > 0 && <Button variant="ghost" size="sm" aria-label="Export entire conversation" disabled={exporting || sending} onClick={async () => {
@@ -403,6 +403,12 @@ export function ChatWorkspace({
                     <StudyPractice key={msg.id} cards={parseStudyCards(msg.content)}/>}
 
 
+                  {msg.answer_status === "retrieval_only_fallback" && msg.error_code !== "SOURCE_DELETED_REDACTED" &&
+                    msg.citations.filter(c=>!c.source_deleted).slice(0,3).map(c=>
+                      <blockquote key={c.evidence_id} className="border-l-2 border-[var(--accent-primary)] pl-3 text-sm leading-relaxed">
+                        <p>{c.excerpt}</p>
+                        <button className="text-xs text-[var(--accent-soft-text)] underline" onClick={()=>onInspectCitation(c,msg.citations)}>{c.filename} · page {c.page_number}</button>
+                      </blockquote>)}
                   {msg.citations.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[var(--border-subtle)]">
                       <span className="text-[11px] font-medium text-[var(--text-secondary)] mr-1">
@@ -492,7 +498,11 @@ export function ChatWorkspace({
 
         {localGreeting && (
           <div role="status" className="mx-auto max-w-3xl rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 text-sm">
-            {isGeneral ? "Hi! Ask me anything you want to learn about. No AI question was used." : "Hi! I can help you study your PDFs. Ask me to explain a topic, summarize a section, or give examples from your documents. No AI question was used."}
+            {answerLanguage === "ta" || (answerLanguage === "auto" && /^(?:vana|nandri|[஀-௿])/i.test(localGreeting))
+              ? "வணக்கம்! உங்கள் PDF பற்றிக் கேளுங்கள். இதற்கு AI கேள்வி எதுவும் பயன்படுத்தப்படவில்லை."
+              : answerLanguage === "hi" || (answerLanguage === "auto" && /^(?:namas|dhany|[ऀ-ॿ])/i.test(localGreeting))
+              ? "नमस्ते! अपनी PDF के बारे में पूछें। इस अभिवादन के लिए आपका AI कोटा इस्तेमाल नहीं हुआ।"
+              : "Hi! Ask me about your PDFs, or choose General Chat for other topics. No AI question was used."}
           </div>
         )}
 

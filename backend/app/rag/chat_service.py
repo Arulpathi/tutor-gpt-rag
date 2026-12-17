@@ -78,7 +78,8 @@ _FORMAT_ONLY_RE = re.compile(
     re.IGNORECASE,
 )
 _GREETING_RE = re.compile(
-    r"(?:hi|hey|hello|good\s+(?:morning|afternoon|evening)|thanks|thank\s+you)\s*[!.]*",
+    r"(?:hi|hey|hello|good\s+(?:morning|afternoon|evening)|thanks|thank\s+you|"
+    r"namaste|namaskar|vanakkam|vanakam|nandri|நன்றி|धन्यवाद|dhanyavad|வணக்கம்|नमस्ते)[!.?🙏 ]*",
     re.IGNORECASE,
 )
 _REPAIRABLE_CITATION_FAILURES = frozenset(
@@ -566,6 +567,11 @@ def _execute_grounded_chat_locked(
     if _FORMAT_ONLY_RE.fullmatch(cleaned_query) and retrieval_query != cleaned_query:
         generation_question = f"Previous topic: {retrieval_query}\nCurrent request: {cleaned_query}"
     language = {"en": "English", "ta": "Tamil", "hi": "Hindi"}.get(payload.answer_language)
+    if not language:
+        if re.search(r"[஀-௿]", cleaned_query):
+            language = "Tamil"
+        elif re.search(r"[ऀ-ॿ]", cleaned_query):
+            language = "Hindi"
     if language:
         generation_question += (
             f"\nRespond in {language}; keep source quotes verbatim in their original language."
@@ -877,6 +883,11 @@ def _execute_grounded_chat_locked(
                     expected_embedding_version=embedding_provider.model_version,
                 )
 
+            delay = (
+                int(last_error.headers.get("Retry-After", "60"))
+                if isinstance(last_error, RateLimitError)
+                else 60
+            )
             fallback_cits = _fallback_citations_from_evidence(budget_result.included_evidence)
             return _persist_and_return_turn(
                 session_factory,
@@ -887,10 +898,11 @@ def _execute_grounded_chat_locked(
                 answer_status="retrieval_only_fallback",
                 answer_text=(
                     (
-                        "The shared AI request limit has been reached. Try again later; "
-                        "you can still search your documents. "
+                        "Shared AI allowance reached. Try again in about "
+                        f"{max(1, (delay + 59) // 60)} min. "
                         if isinstance(last_error, RateLimitError)
-                        or last_error.error_code == "LLM_PROVIDER_RATE_LIMITED"
+                        else "The AI provider is rate limiting requests. Try again later. "
+                        if last_error.error_code == "LLM_PROVIDER_RATE_LIMITED"
                         else "AI answer synthesis is temporarily unavailable. "
                     )
                     + "Displaying verified source excerpts from your indexed documents."
@@ -924,13 +936,20 @@ def _execute_grounded_chat_locked(
             conversation_id=conversation_id,
             user_query=cleaned_query,
             scope_doc_ids=resolved_scope_ids,
-            answer_status="insufficient_evidence",
+            answer_status="retrieval_only_fallback"
+            if payload.allow_retrieval_fallback
+            else "provider_error",
             answer_text=(
-                "Model output did not satisfy grounded schema validation; refusing unverified "
-                "response."
+                "I couldn't verify the generated answer. Here are passages from your PDFs."
+                if payload.allow_retrieval_fallback
+                else "I couldn't verify the generated answer."
             ),
             segments=[],
-            citations=[],
+            citations=(
+                _fallback_citations_from_evidence(budget_result.included_evidence)
+                if payload.allow_retrieval_fallback
+                else []
+            ),
             retrieval_mode=payload.retrieval_mode,
             retrieval_latency_ms=retrieval_resp.retrieval_latency_ms,
             generation_latency_ms=round(total_gen_latency, 2),
@@ -945,7 +964,7 @@ def _execute_grounded_chat_locked(
             completion_tokens=total_completion_tokens if saw_token_usage else None,
             total_tokens=total_tokens if saw_token_usage else None,
             consented=payload.external_processing_consented,
-            fallback_used=False,
+            fallback_used=payload.allow_retrieval_fallback,
             error_code=last_schema_error or "INVALID_MODEL_OUTPUT",
             max_messages_per_conversation=settings.max_messages_per_conversation,
             expected_embedding_model=embedding_provider.model_name,
