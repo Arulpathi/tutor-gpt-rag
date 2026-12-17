@@ -1,8 +1,13 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Activity,
+  ArrowUp,
+  BookOpen,
+  Download,
+  Languages,
+  Sparkles,
   AlertCircle,
   Check,
   ChevronDown,
@@ -10,12 +15,12 @@ import {
   Copy,
   RefreshCw,
   Search,
-  Send,
   ShieldCheck,
   ShieldOff,
 } from "lucide-react";
 import { Badge, Button } from "@/components/ui/primitives";
 import { SafeMarkdown } from "@/components/features/safe-markdown";
+import { parseStudyCards, StudyPractice } from "./study-practice";
 import type {
   ConversationMessageResponse,
   DocumentResponse,
@@ -31,6 +36,12 @@ export interface ChatWorkspaceProps {
   totalMessages: number;
   loadingConversation: boolean;
   sending: boolean;
+  pendingPrompt?: string | null;
+  streamText?: string;
+  answerLanguage?: "auto" | "en" | "ta" | "hi";
+  onChangeAnswerLanguage?: (language: "auto" | "en" | "ta" | "hi") => void;
+  onExportConversation?: () => Promise<void>;
+
   readyDocuments: DocumentResponse[];
   selectedDocIds: string[];
   retrievalMode: RetrievalMode;
@@ -73,7 +84,7 @@ function renderStatusBadge(msg: ConversationMessageResponse) {
   }
 }
 
-const GREETING_RE = /^(?:hi|he|hey|hello|good\s+(?:morning|afternoon|evening)|thanks|thank\s+you)\s*[!.]*$/i;
+const GREETING_RE = /^(?:hi|he|hey|hello|good\s+(?:morning|afternoon|evening)|thanks|thank\s+you|வணக்கம்|नमस्ते)\s*[!.]*$/i;
 
 export function ChatWorkspace({
   messages,
@@ -82,6 +93,11 @@ export function ChatWorkspace({
   totalMessages,
   loadingConversation,
   sending,
+  pendingPrompt,
+  streamText = "",
+  answerLanguage = "auto",
+  onChangeAnswerLanguage,
+  onExportConversation,
   readyDocuments,
   selectedDocIds,
   retrievalMode,
@@ -105,6 +121,15 @@ export function ChatWorkspace({
   const [openDiagIds, setOpenDiagIds] = useState<Record<string, boolean>>({});
   const [searchingRetrievalOnly, setSearchingRetrievalOnly] = useState(false);
   const [localGreeting, setLocalGreeting] = useState(false);
+  const [exportError, setExportError] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const endRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const pinnedBottom = useRef(true);
+  useEffect(() => {
+    if (pinnedBottom.current) endRef.current?.scrollIntoView?.({block: "end", behavior: "instant"});
+  }, [messages, sending, streamText, localGreeting]);
+
 
   const isGeneral = chatMode === "general";
   const hasReadyDocs = readyDocuments.length > 0;
@@ -124,11 +149,13 @@ export function ChatWorkspace({
     if (!clean || sending) return;
     if (GREETING_RE.test(clean)) {
       setDraft("");
-      setLocalGreeting(true);
+      if (isGeneral) { pinnedBottom.current = true; await onSendQuery(clean); }
+      else setLocalGreeting(true);
       return;
     }
     if (!canAsk || quotaExhausted) return;
     setLocalGreeting(false);
+    pinnedBottom.current = true;
     setDraft("");
     await onSendQuery(clean);
   };
@@ -159,9 +186,9 @@ export function ChatWorkspace({
   };
 
   return (
-    <div className="flex h-full flex-col bg-[var(--bg-canvas)]">
+    <div className="flex h-full min-h-0 flex-col bg-[var(--bg-canvas)]">
       {/* Top workspace control bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 sm:px-5 py-3 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           {onChangeChatMode && (
             <div className="inline-flex rounded-lg border border-[var(--border-subtle)] p-0.5" aria-label="Chat mode">
@@ -187,13 +214,24 @@ export function ChatWorkspace({
             <option value="dense">Dense Only</option>
             <option value="bm25">BM25 Lexical</option>
           </select>
-          <Button size="sm" variant="ghost" onClick={() => setStudyToolsOpen((v) => !v)} aria-expanded={studyToolsOpen}>Study tools</Button>
           </>}
+          <Button size="sm" variant="ghost" onClick={() => setStudyToolsOpen((v) => !v)} aria-expanded={studyToolsOpen}><BookOpen className="h-4 w-4"/> Study tools</Button>
           <Badge tone={aiQuestionsUsed >= maxAiQuestions ? "warning" : "neutral"}>
             {isGeneral ? "General AI" : "AI Questions"}: {aiQuestionsUsed}/{maxAiQuestions}
           </Badge>
         </div>
 
+        <div className="flex flex-wrap items-center gap-2">
+        {onChangeAnswerLanguage && <label className="flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2 py-1.5" title="Answer language; source quotes remain in their original language">
+          <Languages className="h-4 w-4" aria-hidden="true"/>
+          <select aria-label="Answer language" value={answerLanguage} onChange={e=>onChangeAnswerLanguage(e.target.value as "auto"|"en"|"ta"|"hi")} className="bg-transparent text-xs" disabled={sending}>
+            <option value="auto">Auto language</option><option value="en">English</option><option value="ta">தமிழ்</option><option value="hi">हिन्दी</option>
+          </select>
+        </label>}
+        {onExportConversation && messages.length > 0 && <Button variant="ghost" size="sm" aria-label="Export entire conversation" disabled={exporting || sending} onClick={async () => {
+          setExporting(true); setExportError(false);
+          try { await onExportConversation(); } catch { setExportError(true); } finally { setExporting(false); }
+        }}><Download className="h-4 w-4"/></Button>}
         <button
           type="button"
           onClick={onRequestConsent}
@@ -211,20 +249,29 @@ export function ChatWorkspace({
             </>
           )}
         </button>
+        </div>
       </div>
+      {exportError && <p role="alert" className="px-4 py-2 text-xs text-red-600">Unable to export this conversation. Try again before the workspace expires.</p>}
 
       {isGeneral && <p className="px-4 py-2 text-xs text-[var(--text-secondary)] border-b border-[var(--border-subtle)]">General knowledge, not verified against your PDFs. No document excerpts or document-chat history are shared.</p>}
-      {!isGeneral && studyToolsOpen && (
-        <div className="flex flex-wrap gap-2 px-4 py-2 border-b border-[var(--border-subtle)]">
+      {studyToolsOpen && (
+        <div className="flex flex-wrap items-center gap-2 px-4 py-2 border-b border-[var(--border-subtle)]">
           {[
-            ["Study notes", "Create concise study notes with headings and key points from the selected PDFs."],
-            ["Flashcards", "Create five question-and-answer flashcards from the selected PDFs."],
-            ["Practice quiz", "Create five practice questions from the selected PDFs, followed by an answer key."],
-          ].map(([label, prompt]) => <Button key={label} size="sm" variant="outline" disabled={!hasReadyDocs || sending || quotaExhausted} onClick={() => setDraft(prompt)}>{label}</Button>)}
+            ["Study notes", "Create concise study notes with headings and key points"],
+            ["Summary", "Summarize the main concepts and key takeaways"],
+            ["Flashcards", "Create five concise study flashcards. Format each on its own line as Q: question | A: answer."],
+            ["Practice quiz", "Create five practice questions with answers. Format each on its own line as Q: question | A: answer."],
+          ].map(([label, prompt]) => <Button key={label} size="sm" variant="outline" disabled={!canAsk || sending || quotaExhausted} onClick={() => {
+            setDraft(isGeneral ? prompt + (messages.length ? "\nUse the topic we are discussing." : "\nTopic: ") : prompt + "\nUse the selected PDFs as sources.");
+            document.getElementById("chat-query-input")?.focus();
+          }}>{label}</Button>)}
+          <span className="text-xs text-[var(--text-secondary)]">Practice cards and quizzes use the generated answer, with no extra AI requests.</span>
         </div>
       )}
       {/* Chat scroll container */}
-      <div className="flex-1 overflow-y-auto px-4 py-5 space-y-4">
+      <div ref={scrollRef} onScroll={() => {
+        const el=scrollRef.current; if(el) pinnedBottom.current=el.scrollHeight-el.scrollTop-el.clientHeight < 100;
+      }} className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-6 space-y-5">
         {totalMessages > messages.length && (
           <div className="flex justify-center">
             <Button variant="outline" size="sm" onClick={() => void onLoadMoreMessages()}>
@@ -236,9 +283,10 @@ export function ChatWorkspace({
         {loadingConversation ? (
           <p className="text-xs text-[var(--text-secondary)]">Loading conversation history...</p>
         ) : messages.length === 0 ? (
-          <div className="mx-auto max-w-2xl rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
-            <div>
-              <h2 className="text-sm font-semibold">
+          <div className="mx-auto mt-[min(7vh,3rem)] max-w-2xl p-3 sm:p-6 space-y-6">
+            <div className="text-center">
+              <div className="mx-auto mb-5 grid h-14 w-14 place-items-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-soft-text)]"><Sparkles className="h-7 w-7"/></div>
+              <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight">
                 {isGeneral ? "What would you like to learn today?"
                   : hasReadyDocs
                   ? "Ask grounded questions across indexed PDFs"
@@ -246,15 +294,15 @@ export function ChatWorkspace({
                     ? "Upload and index a PDF to start studying"
                     : "Index sample documents to start"}
               </h2>
-              <p className="mt-1 text-xs text-[var(--text-secondary)] leading-relaxed">
+              <p className="mt-3 text-sm text-[var(--text-secondary)] leading-relaxed">
                 {isGeneral ? "Ask about programming, general knowledge, interview preparation, or any topic. No PDFs required."
                   : hasReadyDocs
-                  ? "Every factual answer requires verified citations tied directly to retrieved PDF pages. Questions unsupported by your documents trigger explicit refusal rather than speculation."
-                  : "Upload a digital PDF in Documents on the left and wait for its status badge to reach ready. Questions and excerpt searches activate automatically once indexing finishes."}
+                  ? "Ask a question and inspect the source pages used in your answer."
+                  : "Add a digital PDF in Documents. Once it is ready, ask questions, make study notes, or practice with flashcards."}
               </p>
             </div>
 
-            {isGeneral && <div className="grid gap-2 sm:grid-cols-2">{["Explain a topic simply", "Help me prepare for a coding interview", "Teach me about machine learning", "Help me write study notes"].map((q) => <Button key={q} size="sm" variant="outline" onClick={() => setDraft(q)}>{q}</Button>)}</div>}
+            {isGeneral && <div className="grid gap-2 sm:grid-cols-2">{["Explain a topic simply", "Help me prepare for a coding interview", "Teach me about machine learning", "Create a study plan"].map((q) => <Button key={q} size="sm" variant="outline" onClick={() => setDraft(q)}>{q}</Button>)}</div>}
             {!isGeneral && sessionMode !== "personal" && sampleQuestions.length > 0 && (
               <div className="space-y-2">
                 <span className="text-xs font-medium text-[var(--text-secondary)]">
@@ -277,7 +325,7 @@ export function ChatWorkspace({
             )}
           </div>
         ) : (
-          <div className="mx-auto max-w-3xl space-y-4">
+          <div className="mx-auto max-w-[48rem] space-y-6">
             {messages.map((msg) => {
               const isUser = msg.role === "user";
               const diagOpen = Boolean(openDiagIds[msg.id]);
@@ -285,7 +333,7 @@ export function ChatWorkspace({
               if (isUser) {
                 return (
                   <div key={msg.id} className="flex justify-end">
-                    <div className="max-w-[85%] rounded-2xl bg-[var(--accent-primary)] px-4 py-2.5 text-sm text-white shadow-xs">
+                    <div className="max-w-[85%] rounded-2xl rounded-br-md bg-[var(--accent-soft)] px-4 py-3 text-sm text-[var(--text-primary)]">
                       <p className="whitespace-pre-wrap break-words">{msg.content}</p>
                     </div>
                   </div>
@@ -296,7 +344,7 @@ export function ChatWorkspace({
                 <article
                   key={msg.id}
                   aria-label="Assistant response"
-                  className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-3 shadow-xs"
+                  className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:p-5 space-y-4 shadow-xs"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -348,7 +396,12 @@ export function ChatWorkspace({
                     </div>
                   </div>
 
-                  <SafeMarkdown content={msg.content} />
+                  {msg.answer_status === "answered" && parseStudyCards(msg.content).length > 0
+                    ? <details><summary className="cursor-pointer text-sm">View full answer key</summary><SafeMarkdown content={msg.content}/></details>
+                    : <SafeMarkdown content={msg.content} />}
+                  {msg.answer_status === "answered" && msg.error_code !== "SOURCE_DELETED_REDACTED" && parseStudyCards(msg.content).length > 0 &&
+                    <StudyPractice key={msg.id} cards={parseStudyCards(msg.content)}/>}
+
 
                   {msg.citations.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[var(--border-subtle)]">
@@ -377,6 +430,9 @@ export function ChatWorkspace({
                     </div>
                   )}
 
+                  {msg.answer_status === "answered" && msg.error_code !== "SOURCE_DELETED_REDACTED" && msg.id === messages.at(-1)?.id && !sending && <div className="flex flex-wrap gap-1 pt-1">
+                    {["Explain more simply", "Give an example", "Summarize in 3 points"].map(prompt => <Button key={prompt} size="sm" variant="ghost" onClick={()=>{setDraft(prompt);document.getElementById("chat-query-input")?.focus();}}>{prompt}</Button>)}
+                  </div>}
                   {diagOpen && (
                     <dl className="grid grid-cols-2 sm:grid-cols-3 gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 text-[11px]">
                       <div>
@@ -423,12 +479,14 @@ export function ChatWorkspace({
           </div>
         )}
 
+        {sending && pendingPrompt && <div className="mx-auto max-w-[48rem] flex justify-end"><div className="max-w-[85%] rounded-2xl rounded-br-md bg-[var(--accent-soft)] px-4 py-3 text-sm whitespace-pre-wrap break-words">{pendingPrompt}</div></div>}
         {sending && (
           <div
             aria-live="polite"
             className="mx-auto max-w-3xl rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 text-xs text-[var(--text-secondary)]"
           >
-            {isGeneral ? "Preparing your answer..." : "Retrieving matching chunks and verifying grounded answer citations..."}
+            {streamText && isGeneral ? <div className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--text-primary)]">{streamText}<span className="stream-cursor" aria-hidden="true"/></div>
+              : <span className="flex items-center gap-2"><span className="stream-spinner" aria-hidden="true"/>{isGeneral ? "Preparing your answer..." : "Searching PDFs and verifying citations..."}</span>}
           </div>
         )}
 
@@ -474,6 +532,7 @@ export function ChatWorkspace({
             </div>
           </div>
         )}
+        <div ref={endRef}/>
       </div>
 
       {/* Message composer */}
@@ -482,9 +541,9 @@ export function ChatWorkspace({
           e.preventDefault();
           void submitDraft();
         }}
-        className="border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 sm:p-4"
+        className="bg-[var(--bg-canvas)] px-3 sm:px-5 pb-4 pt-2"
       >
-        <div className="mx-auto max-w-3xl space-y-2">
+        <div className="mx-auto max-w-[48rem] space-y-2">
           {quotaExhausted && (
             <p role="status" className="text-xs text-[var(--text-secondary)]">
               All {maxAiQuestions} AI questions used. {isGeneral ? "Ask PDFs has its own allowance." : "Excerpts Only still searches your PDFs without AI."}
@@ -493,14 +552,15 @@ export function ChatWorkspace({
           <label htmlFor="chat-query-input" className="sr-only">
             Ask a question about your indexed documents
           </label>
-          <div className="flex flex-col sm:flex-row gap-2">
+          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-sm p-2 flex flex-col gap-2 focus-within:border-[var(--accent-primary)]">
             <textarea
               id="chat-query-input"
               rows={2}
+              maxLength={2000}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   void submitDraft();
                 }
@@ -512,16 +572,16 @@ export function ChatWorkspace({
                   : "Upload and index at least one digital PDF before asking questions..."
               }
               disabled={sending}
-              className="flex-1 resize-none rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]"
+              className="w-full resize-none rounded-xl bg-transparent px-3 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] outline-none focus-visible:outline-none"
             />
-            <div className="flex sm:flex-col gap-2 justify-end">
+            <div className="flex items-center gap-2 justify-end">
               <Button
                 type="submit"
                 variant="primary"
                 disabled={!draft.trim() || sending || (!draftIsGreeting && (!canAsk || quotaExhausted))}
                 className="flex-1 sm:flex-initial"
               >
-                <Send className="h-4 w-4" aria-hidden="true" />
+                <ArrowUp className="h-4 w-4" aria-hidden="true" />
                 <span>{sending ? "Sending..." : "Ask"}</span>
               </Button>
               {!isGeneral && <Button
@@ -537,6 +597,7 @@ export function ChatWorkspace({
               </Button>}
             </div>
           </div>
+          <p className="text-center text-[11px] text-[var(--text-secondary)]">{isGeneral ? "AI can make mistakes. Verify important information." : "Answers are limited to your PDFs. Source quotes are verified before display."}</p>
         </div>
       </form>
     </div>

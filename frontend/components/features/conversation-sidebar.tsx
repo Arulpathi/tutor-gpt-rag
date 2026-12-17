@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { MessageSquare, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { BookOpen, MessageSquare, Plus, RotateCcw, Search, Trash2 } from "lucide-react";
 import { Button, ConfirmDialog } from "@/components/ui/primitives";
 import type { ConversationSummaryResponse, SessionResponse } from "@/lib/api/types";
 import { cn, formatExpiryWithTimezone, formatRelativeTime } from "@/lib/utils";
@@ -31,6 +31,8 @@ export function ConversationSidebar({
     null,
   );
   const [resetOpen, setResetOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const visibleConversations = conversations.filter(conv=>conv.title.toLowerCase().includes(search.toLowerCase()));
   const [resetError, setResetError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -79,13 +81,15 @@ export function ConversationSidebar({
         </Button>
       </div>
 
+      {conversations.length > 2 && <label className="flex items-center gap-2 border border-[var(--border-subtle)] rounded-lg px-2 py-1.5 bg-[var(--bg-canvas)]"><Search className="h-4 w-4 text-[var(--text-secondary)]"/><input aria-label="Search conversations" value={search} onChange={e=>setSearch(e.target.value)} className="min-w-0 w-full bg-transparent text-sm" placeholder="Search chats"/></label>}
       {conversations.length === 0 ? (
         <p className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 text-xs text-[var(--text-secondary)]">
           No conversations yet. Ask a question below or click New Chat.
         </p>
       ) : (
         <ul className="space-y-1.5">
-          {conversations.map((conv) => {
+          {visibleConversations.length === 0 && <li className="text-xs text-[var(--text-secondary)]">No matching chats.</li>}
+          {visibleConversations.map((conv) => {
             const active = conv.id === activeConversationId;
             return (
               <li key={conv.id} className="flex items-center gap-1">
@@ -101,7 +105,7 @@ export function ConversationSidebar({
                   )}
                 >
                   <div className="flex items-center gap-1.5">
-                    <MessageSquare className="h-3.5 w-3.5 shrink-0 opacity-75" aria-hidden="true" />
+                    {conv.chat_mode === "general" ? <MessageSquare className="h-4 w-4 shrink-0 opacity-75" aria-hidden="true"/> : <BookOpen className="h-4 w-4 shrink-0 opacity-75" aria-hidden="true"/>}
                     <span className="truncate">{conv.title}</span>
                   </div>
                   <div className="mt-0.5 text-[10px] text-[var(--text-secondary)]">
@@ -168,7 +172,7 @@ export function ConversationSidebar({
       <ConfirmDialog
         open={resetOpen}
         title="Reset anonymous session?"
-        description="This immediately deletes your active session cookie, uploaded documents, Qdrant vectors, and conversation history on the server."
+        description="This immediately deletes your active session cookie, uploaded documents, indexed vectors, and conversation history on the server."
         confirmLabel="Reset & Clear All"
         destructive
         busy={busy}

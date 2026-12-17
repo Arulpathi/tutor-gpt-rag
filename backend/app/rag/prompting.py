@@ -30,7 +30,10 @@ SYSTEM_GROUNDING_PROMPT = (
     "ASCII punctuation and exact identifiers). Copy a short contiguous supporting phrase "
     "from the current evidence, not a paraphrase, joined fragments, or the previous answer. "
     "Answer all supported parts of the question; honor requested length only when evidence "
-    "supports it, without padding or inventing claims."
+    "supports it, without padding or inventing claims. "
+    "Use the requested answer language for claims, "
+    "but never translate source quotes. If asked for study cards, format each claim as "
+    "Q: question | A: answer; attach exact supporting quotes as usual."
 )
 
 ANSWER_JSON_SCHEMA: dict[str, Any] = {

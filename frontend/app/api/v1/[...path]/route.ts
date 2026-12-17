@@ -61,6 +61,9 @@ async function proxyRequest(
   const csrfToken = request.headers.get("x-csrf-token");
   if (csrfToken) headers.set("x-csrf-token", csrfToken);
 
+  const wantsStream = request.method === "POST" && path.length === 1 && path[0] === "chat"
+    && request.headers.get("accept") === "application/x-ndjson";
+  if (wantsStream) headers.set("accept", "application/x-ndjson");
   const contentType = request.headers.get("content-type");
   if (contentType) headers.set("content-type", contentType);
 
@@ -90,6 +93,28 @@ async function proxyRequest(
       declaredUpstreamBytes > MAX_RESPONSE_PROXY_BYTES
     ) {
       return jsonError(502, "UPSTREAM_RESPONSE_TOO_LARGE", "Upstream response exceeded size limit.");
+    }
+
+    if (wantsStream && upstream.ok && upstream.body &&
+        upstream.headers.get("content-type")?.startsWith("application/x-ndjson")) {
+      let bytes = 0;
+      const bounded = new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          bytes += chunk.byteLength;
+          if (bytes > MAX_RESPONSE_PROXY_BYTES) {
+            controller.error(new BodyTooLargeError(MAX_RESPONSE_PROXY_BYTES, "Stream"));
+            return;
+          }
+          controller.enqueue(chunk);
+        },
+      });
+      return new NextResponse(upstream.body.pipeThrough(bounded), {
+        headers: {
+          "Content-Type": "application/x-ndjson; charset=utf-8",
+          "Cache-Control": "no-store",
+          "X-Accel-Buffering": "no",
+        },
+      });
     }
 
     let payloadBytes: Uint8Array | undefined;

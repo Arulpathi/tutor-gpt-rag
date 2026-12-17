@@ -311,11 +311,30 @@ export interface components {
          * @description Authenticated multi-turn grounded Q&A request.
          */
         ChatRequest: {
-            chat_mode?: "documents" | "general";
-            general_processing_consented?: boolean;
-            allow_general_fallback?: boolean;
             /** Conversation Id */
             conversation_id?: string | null;
+            /**
+             * Chat Mode
+             * @default documents
+             * @enum {string}
+             */
+            chat_mode: "documents" | "general";
+            /**
+             * General Processing Consented
+             * @default false
+             */
+            general_processing_consented: boolean;
+            /**
+             * Allow General Fallback
+             * @default false
+             */
+            allow_general_fallback: boolean;
+            /**
+             * Answer Language
+             * @default auto
+             * @enum {string}
+             */
+            answer_language: "auto" | "en" | "ta" | "hi";
             /** Query */
             query: string;
             /** Document Ids */
@@ -432,12 +451,17 @@ export interface components {
          * @description Request to create a session-scoped grounded Q&A conversation.
          */
         ConversationCreateRequest: {
-            chat_mode?: "documents" | "general";
             /**
              * Title
              * @default New Conversation
              */
             title: string;
+            /**
+             * Chat Mode
+             * @default documents
+             * @enum {string}
+             */
+            chat_mode: "documents" | "general";
             /** Document Ids */
             document_ids?: string[];
         };
@@ -553,7 +577,6 @@ export interface components {
          * @description Conversation metadata without message payload.
          */
         ConversationSummaryResponse: {
-            chat_mode?: "documents" | "general";
             /**
              * Id
              * Format: uuid
@@ -561,6 +584,12 @@ export interface components {
             id: string;
             /** Title */
             title: string;
+            /**
+             * Chat Mode
+             * @default documents
+             * @enum {string}
+             */
+            chat_mode: "documents" | "general";
             /** Selected Document Ids */
             selected_document_ids: string[];
             /** Message Count */
@@ -881,8 +910,6 @@ export interface components {
          * @description Sanitized session state returned to the authenticated client.
          */
         SessionResponse: {
-            general_ai_questions_used?: number;
-            max_general_ai_questions?: number;
             /**
              * Session Id
              * Format: uuid
@@ -921,6 +948,16 @@ export interface components {
              * @default 600
              */
             max_chunks_per_doc: number;
+            /**
+             * General Ai Questions Used
+             * @default 0
+             */
+            general_ai_questions_used: number;
+            /**
+             * Max General Ai Questions
+             * @default 30
+             */
+            max_general_ai_questions: number;
             /**
              * Ai Questions Used
              * @default 0

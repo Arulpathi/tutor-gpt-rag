@@ -124,3 +124,13 @@ Use **General Chat** without a PDF, or **Ask PDFs** for citation-validated RAG. 
 - The opt-in Groq fallback admits at most 10 general attempts per rolling day and also consumes the existing shared Groq limits. No automatic general fallback for RAG answers. Every external attempt is budgeted before transmission, including failures.
 - Study-tools shortcuts generate grounded notes, flashcards and practice questions through the existing RAG verification path. Export an answer as Markdown using its Export button.
 - Apply Alembic `0006_p5_general_chat` before deploying the new backend; existing conversations remain document chats, and existing document question counters are retained. Test on a Neon branch first. Downgrade refuses to relabel general histories as grounded content.
+
+### P6 — Conversational study experience
+
+- The same isolated guest workspace supports general chat and cited PDF Q&A.
+- General AI streams model content through the same-origin bounded NDJSON proxy. A terminal event is the persisted answer; failed provider partials are reset before fallback. PDF Q&A emits progress only and withholds generated prose until citation validation succeeds.
+- Select automatic, English, Tamil or Hindi answers. In PDF mode retrieval runs on the original query; cited quotations always stay in the source language. Ask in the source language for best retrieval.
+- Study notes and summaries, explicit Q/A flashcards, self-assessed practice quizzes, chat search, Markdown conversation export, and responsive light/dark UI. Practice uses generated answer text and requires no additional provider calls.
+- Guest expiry and server-wide/per-session request budgets remain unchanged; exports are local files, not cloud accounts or server-side persistent history.
+- No new database migration, paid infrastructure, or provider credentials are required for this release.
+- Saved chats are opt-in, password-encrypted local profiles on one browser. Saved copies persist independently of the guest session until explicitly removed or site data is cleared.

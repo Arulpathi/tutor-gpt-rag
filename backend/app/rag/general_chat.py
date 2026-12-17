@@ -1,7 +1,9 @@
 """Separate, consent-gated conversational AI without access to document storage."""
 
+import json
 import re
 import time
+from collections.abc import Callable
 from uuid import UUID
 
 import httpx
@@ -42,7 +44,8 @@ SYSTEM_PROMPT = (
     "Use readable Markdown and concise explanations."
 )
 _GREETING = re.compile(
-    r"(?:hi|he|hey|hello|good (?:morning|afternoon|evening))[!. ]*", re.IGNORECASE
+    r"(?:hi|he|hey|hello|good (?:morning|afternoon|evening)|thanks|thank you|வணக்கம்|नमस्ते)[!. ]*",
+    re.IGNORECASE,
 )
 
 
@@ -51,7 +54,10 @@ class GeneralProviderFailure(Exception):
 
 
 def _provider_call(
-    settings: Settings, provider: str, messages: list[dict[str, str]]
+    settings: Settings,
+    provider: str,
+    messages: list[dict[str, str]],
+    emit: Callable[[str, str], None] | None = None,
 ) -> tuple[str, str]:
     if provider == "cloudflare":
         assert settings.cloudflare_account_id and settings.cloudflare_api_token
@@ -84,6 +90,43 @@ def _provider_call(
             follow_redirects=False,
             transport=httpx.HTTPTransport(retries=0),
         ) as client:
+            if emit is not None:
+                payload["stream"] = True
+                pieces: list[str] = []
+                total = 0
+                finished = False
+                deadline = time.monotonic() + 30
+                with client.stream(
+                    "POST", url, json=payload, headers={"Authorization": f"Bearer {key}"}
+                ) as response:
+                    if response.status_code != 200:
+                        raise GeneralProviderFailure()
+                    for line in response.iter_lines():
+                        if time.monotonic() > deadline:
+                            raise GeneralProviderFailure()
+                        if not line.startswith("data:"):
+                            continue
+                        data = line[5:].strip()
+                        if data == "[DONE]":
+                            finished = True
+                            break
+                        choices = json.loads(data).get("choices", [])
+                        if not choices:
+                            continue
+                        choice = choices[0]
+                        delta = choice.get("delta", {}).get("content")
+                        if isinstance(delta, str) and delta:
+                            total += len(delta)
+                            if total > 16_000:
+                                raise GeneralProviderFailure()
+                            pieces.append(delta)
+                            emit("delta", delta)
+                        if choice.get("finish_reason") in ("stop", "length"):
+                            finished = True
+                content = "".join(pieces).strip()
+                if not finished or not content:
+                    raise GeneralProviderFailure()
+                return content, model
             response = client.post(url, json=payload, headers={"Authorization": f"Bearer {key}"})
         if response.status_code != 200:
             raise GeneralProviderFailure()
@@ -91,7 +134,7 @@ def _provider_call(
         if not isinstance(content, str) or not content.strip() or len(content) > 16_000:
             raise GeneralProviderFailure()
         return content.strip(), model
-    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
+    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
         raise GeneralProviderFailure() from exc
 
 
@@ -132,7 +175,10 @@ def _check_message_limit(conv: ConversationRecord, settings: Settings) -> None:
 
 
 def _reserve(
-    db: Session, settings: Settings, provider: str, messages: list[dict[str, str]]
+    db: Session,
+    settings: Settings,
+    provider: str,
+    messages: list[dict[str, str]],
 ) -> None:
     day = utc_now().date().isoformat()
     if provider == "cloudflare":
@@ -185,6 +231,7 @@ def execute_general_chat(
     settings: Settings,
     rate_limiter: SlidingWindowRateLimiter,
     conversation_guard: ConversationTurnGuard | None = None,
+    emit: Callable[[str, str], None] | None = None,
 ) -> ChatResponse:
     """A general conversation never accesses PDFs or document-grounded history."""
     if payload.document_ids:
@@ -250,7 +297,9 @@ def execute_general_chat(
             "Another answer is in progress.", error_code="CONVERSATION_TURN_IN_PROGRESS"
         )
     try:
-        return _run_turn(session_factory, session_id, conversation_id, payload, settings, greeting)
+        return _run_turn(
+            session_factory, session_id, conversation_id, payload, settings, greeting, emit
+        )
     finally:
         if conversation_guard:
             conversation_guard.release(conversation_id)
@@ -263,6 +312,7 @@ def _run_turn(
     payload: ChatRequest,
     settings: Settings,
     greeting: bool,
+    emit: Callable[[str, str], None] | None = None,
 ) -> ChatResponse:
     with session_factory() as db:
         _locked_session(db, session_id)
@@ -279,17 +329,27 @@ def _run_turn(
                 .limit(8)
             )
         )
-    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    language = {"en": "English", "ta": "Tamil", "hi": "Hindi"}.get(payload.answer_language)
+    system_prompt = SYSTEM_PROMPT + (f" Respond in {language}." if language else "")
+    messages = [{"role": "system", "content": system_prompt}]
     future = {"role": "user", "content": payload.query}
-    size = len(SYSTEM_PROMPT.encode()) + len(payload.query.encode())
+    size = len(system_prompt.encode()) + len(payload.query.encode())
     selected: list[dict[str, str]] = []
     if size > MAX_INPUT_BYTES:
         raise UnprocessableEntityError(
             "Question exceeds the general chat input budget.",
             error_code="QUERY_TOO_LONG",
         )
+    failed_user_sequences = {
+        record.sequence_number - 1
+        for record in history
+        if record.role == "assistant" and record.answer_status == "provider_error"
+    }
     for record in history:
-        if record.answer_status == "provider_error":
+        if (
+            record.answer_status == "provider_error"
+            or record.sequence_number in failed_user_sequences
+        ):
             continue
         size += len(record.content.encode())
         if size > MAX_INPUT_BYTES:
@@ -300,8 +360,15 @@ def _run_turn(
 
     attempts = 0
     provider, model = "local", "greeting" if greeting else "unavailable"
-    answer = (
-        "Hi! Ask me about any topic, or switch to Ask PDFs for cited answers from your documents."
+    answer = {
+        "ta": ("வணக்கம்! எந்தத் தலைப்பைப் பற்றியும் கேளுங்கள். PDF ஆவணங்களைக் கற்க Ask PDFs தேர்வு செய்யுங்கள்."),
+        "hi": "नमस्ते! किसी भी विषय के बारे में पूछें या दस्तावेज़ पढ़ने के लिए Ask PDFs चुनें।",
+    }.get(
+        payload.answer_language,
+        (
+            "Hi! Ask me about any topic, or switch to Ask PDFs "
+            "for cited answers from your documents."
+        ),
     )
     error_code = None
     answer_status = "answered"
@@ -366,8 +433,13 @@ def _run_turn(
                         "fake-general-v1",
                     )
                 else:
-                    answer, model = _provider_call(settings, candidate, messages)
+                    if emit is None:
+                        answer, model = _provider_call(settings, candidate, messages)
+                    else:
+                        answer, model = _provider_call(settings, candidate, messages, emit)
             except GeneralProviderFailure:
+                if emit is not None:
+                    emit("reset", "")
                 continue
             error_code, answer_status = None, "answered"
             break

@@ -430,7 +430,52 @@ export const apiClient = {
     });
   },
 
-  async sendChatTurn(payload: ChatRequest): Promise<ChatResponse> {
+  async sendChatTurn(payload: ChatRequest, onDelta?: (text: string, reset?: boolean) => void): Promise<ChatResponse> {
+    if (onDelta) {
+      const headers = new Headers({"content-type": "application/json", "accept": "application/x-ndjson"});
+      if (inMemoryCsrfToken) headers.set("x-csrf-token", inMemoryCsrfToken);
+      const res = await fetch("/api/v1/chat", {
+        method: "POST", headers, credentials: "same-origin", cache: "no-store",
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw await parseErrorResponse(res);
+      // Older backends and mocked browser tests can return the original JSON format.
+      if (!res.headers.get("content-type")?.includes("application/x-ndjson")) return res.json();
+      if (!res.body) throw new Error("Empty response stream");
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let result: ChatResponse | undefined;
+      let bytes = 0;
+      try {
+        while (true) {
+          const {done, value} = await reader.read();
+          if (done) break;
+          bytes += value.byteLength;
+          if (bytes > 4 * 1024 * 1024) throw new Error("Response exceeded size limit.");
+          buffer += decoder.decode(value, {stream: true});
+          let newline: number;
+          while ((newline = buffer.indexOf("\n")) !== -1) {
+            const line = buffer.slice(0, newline);
+            buffer = buffer.slice(newline + 1);
+            if (!line.trim()) continue;
+            const event = JSON.parse(line);
+            if (event.type === "delta" && typeof event.text === "string") onDelta(event.text);
+            if (event.type === "reset") onDelta("", true);
+            if (event.type === "result") result = event.data as ChatResponse;
+            if (event.type === "error") throw new ApiClientError(event.message, {
+              status: event.status, errorCode: event.error_code,
+              retryAfterSeconds: event.retry_after ? Number(event.retry_after) : null,
+            });
+          }
+        }
+        if (!result) throw new Error("Response interrupted. Check your conversation before retrying.");
+        return result;
+      } finally {
+        await reader.cancel().catch(() => undefined);
+        reader.releaseLock();
+      }
+    }
     return requestJson<ChatResponse>("/api/v1/chat", {
       method: "POST",
       requireCsrf: true,
