@@ -373,8 +373,7 @@ def execute_grounded_chat(
     # or AI budget on them, including for direct API clients.
     if _GREETING_RE.fullmatch(cleaned_query):
         raise UnprocessableEntityError(
-            "Hello! Ask a question about your PDFs to get a cited answer. "
-            "No AI question was used.",
+            "Hello! Ask a question about your PDFs to get a cited answer. No AI question was used.",
             error_code="NON_DOCUMENT_GREETING",
         )
 
