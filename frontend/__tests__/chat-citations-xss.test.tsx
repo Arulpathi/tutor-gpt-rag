@@ -152,4 +152,49 @@ describe("ChatWorkspace states, XSS prevention, duplicate guard, and EvidenceDra
 
     expect(screen.getByText(/This source document was deleted from the session/i)).toBeInTheDocument();
   });
+
+  it("handles greetings locally and keeps excerpt search available when AI quota is exhausted", () => {
+    const onSend = vi.fn().mockResolvedValue(undefined);
+    const onSearch = vi.fn().mockResolvedValue(undefined);
+    render(
+      <ChatWorkspace
+        messages={[]}
+        totalMessages={0}
+        loadingConversation={false}
+        sending={false}
+        readyDocuments={[READY_DOC]}
+        selectedDocIds={[]}
+        retrievalMode="hybrid"
+        onChangeRetrievalMode={vi.fn()}
+        externalConsentGranted={false}
+        onRequestConsent={vi.fn()}
+        sampleQuestions={[]}
+        chatError={null}
+        lastFailedQuery={null}
+        onSendQuery={onSend}
+        onSearchRetrievalOnly={onSearch}
+        onLoadMoreMessages={vi.fn()}
+        onInspectCitation={vi.fn()}
+        onRecreateSession={vi.fn()}
+        retrievalOnlyResults={[]}
+        sessionMode="personal"
+        aiQuestionsUsed={10}
+        maxAiQuestions={10}
+      />,
+    );
+    const input = screen.getByRole("textbox", { name: /Ask a question/i });
+    const ask = screen.getByRole("button", { name: "Ask" });
+    fireEvent.change(input, { target: { value: "hello!" } });
+    expect(ask).toBeEnabled();
+    fireEvent.click(ask);
+    expect(screen.getByText(/No AI question was used/i)).toBeInTheDocument();
+    expect(onSend).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: "Explain CMM" } });
+    expect(ask).toBeDisabled();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSend).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Excerpts Only" }));
+    expect(onSearch).toHaveBeenCalledWith("Explain CMM");
+  });
 });

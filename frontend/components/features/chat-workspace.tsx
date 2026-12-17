@@ -68,6 +68,8 @@ function renderStatusBadge(msg: ConversationMessageResponse) {
   }
 }
 
+const GREETING_RE = /^(?:hi|hey|hello|good\s+(?:morning|afternoon|evening)|thanks|thank\s+you)\s*[!.]*$/i;
+
 export function ChatWorkspace({
   messages,
   totalMessages,
@@ -95,8 +97,11 @@ export function ChatWorkspace({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [openDiagIds, setOpenDiagIds] = useState<Record<string, boolean>>({});
   const [searchingRetrievalOnly, setSearchingRetrievalOnly] = useState(false);
+  const [localGreeting, setLocalGreeting] = useState(false);
 
   const hasReadyDocs = readyDocuments.length > 0;
+  const quotaExhausted = aiQuestionsUsed >= maxAiQuestions;
+  const draftIsGreeting = GREETING_RE.test(draft.trim());
   const scopeLabel =
     selectedDocIds.length > 0
       ? `${selectedDocIds.length} selected`
@@ -107,6 +112,13 @@ export function ChatWorkspace({
   const submitDraft = async () => {
     const clean = draft.trim();
     if (!clean || sending) return;
+    if (GREETING_RE.test(clean)) {
+      setDraft("");
+      setLocalGreeting(true);
+      return;
+    }
+    if (!hasReadyDocs || quotaExhausted) return;
+    setLocalGreeting(false);
     setDraft("");
     await onSendQuery(clean);
   };
@@ -379,6 +391,13 @@ export function ChatWorkspace({
           </div>
         )}
 
+        {localGreeting && (
+          <div role="status" className="mx-auto max-w-3xl rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 text-sm">
+            Hi! I can help you study your PDFs. Ask me to explain a topic, summarize a section,
+            or give examples from your documents. No AI question was used.
+          </div>
+        )}
+
         {chatError && (
           <div
             role="alert"
@@ -386,12 +405,18 @@ export function ChatWorkspace({
           >
             <div className="flex items-start gap-2">
               <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>{chatError.message}</span>
+              <span>{quotaExhausted && chatError.isRateLimited && !chatError.isSessionExpired
+                ? "You have used all AI questions for this session. You can still search your PDFs without AI."
+                : chatError.message}</span>
             </div>
             <div className="flex items-center gap-2">
               {chatError.isSessionExpired ? (
                 <Button variant="primary" size="sm" onClick={() => void onRecreateSession()}>
                   Start New Session
+                </Button>
+              ) : chatError.isRateLimited && quotaExhausted && lastFailedQuery ? (
+                <Button variant="outline" size="sm" onClick={() => void onSearchRetrievalOnly(lastFailedQuery)} disabled={searchingRetrievalOnly || !hasReadyDocs}>
+                  Search excerpts
                 </Button>
               ) : (
                 lastFailedQuery && (
@@ -420,6 +445,11 @@ export function ChatWorkspace({
         className="border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 sm:p-4"
       >
         <div className="mx-auto max-w-3xl space-y-2">
+          {quotaExhausted && (
+            <p role="status" className="text-xs text-[var(--text-secondary)]">
+              All {maxAiQuestions} AI questions used. Excerpts Only still searches your PDFs without AI.
+            </p>
+          )}
           <label htmlFor="chat-query-input" className="sr-only">
             Ask a question about your indexed documents
           </label>
@@ -447,7 +477,7 @@ export function ChatWorkspace({
               <Button
                 type="submit"
                 variant="primary"
-                disabled={!draft.trim() || !hasReadyDocs || sending}
+                disabled={!draft.trim() || sending || (!draftIsGreeting && (!hasReadyDocs || quotaExhausted))}
                 className="flex-1 sm:flex-initial"
               >
                 <Send className="h-4 w-4" aria-hidden="true" />
