@@ -142,6 +142,15 @@ class Settings(BaseSettings):
     llm_daily_outbound_limit: int | None = Field(default=None, ge=1, le=5000)
     llm_minute_outbound_limit: int | None = Field(default=None, ge=1, le=1000)
 
+    # General chat has separate session and provider budgets. No paid fallback.
+    general_chat_turn_limit: int = Field(default=30, ge=1, le=100)
+    general_cloudflare_daily_limit: int = Field(default=120, ge=1, le=120)
+    general_cloudflare_daily_millineurons: int = Field(default=7_500_000, ge=1, le=7_500_000)
+    general_groq_fallback_enabled: bool = True
+    general_groq_daily_limit: int = Field(default=10, ge=1, le=10)
+    cloudflare_account_id: str | None = None
+    cloudflare_api_token: SecretStr | None = None
+
     chat_history_max_messages: int = Field(default=6, ge=0, le=50)
     chat_evidence_max_tokens: int = Field(default=3000, ge=256, le=32000)
     chat_model_context_window: int = Field(default=32768, ge=2048, le=131072)

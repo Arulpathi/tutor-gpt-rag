@@ -89,6 +89,10 @@ export function mapFriendlyErrorMessage(err: unknown): string {
       return "This conversation reached its message limit. Start a new conversation to continue.";
     case "CONVERSATION_TURN_IN_PROGRESS":
       return "Please wait for the current answer to finish before sending another question.";
+    case "GENERAL_PROCESSING_CONSENT_REQUIRED":
+      return "Consent is required before sending general chat prompts to external AI.";
+    case "CHAT_MODE_MISMATCH":
+      return "Start a new conversation in the selected chat mode.";
     case "EXTERNAL_PROCESSING_CONSENT_REQUIRED":
       return "Explicit confirmation is required before sending document excerpts to the external Groq LLM.";
     case "SOURCE_DELETED_DURING_GENERATION":

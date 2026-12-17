@@ -79,7 +79,7 @@ services:
       - key: PERSONAL_SESSION_TTL_SECONDS
         value: "21600"
       - key: PERSONAL_CHAT_TURN_LIMIT
-        value: "10"
+        value: "20"
       - key: GLOBAL_BUDGET_WINDOW_SECONDS
         value: "3600"
       - key: GLOBAL_MAX_PERSONAL_SESSIONS_PER_WINDOW

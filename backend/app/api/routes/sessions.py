@@ -73,6 +73,8 @@ def _build_session_response(
         max_upload_bytes=limits.max_upload_bytes,
         max_pdf_pages=limits.max_pdf_pages,
         max_chunks_per_doc=limits.max_chunks_per_doc,
+        general_ai_questions_used=session.general_ai_questions_used,
+        max_general_ai_questions=settings.general_chat_turn_limit,
         ai_questions_used=session.ai_questions_used,
         max_ai_questions=limits.max_ai_questions,
         public_demo_only=(not settings.allow_personal_workspaces) or limits.mode == "demo",

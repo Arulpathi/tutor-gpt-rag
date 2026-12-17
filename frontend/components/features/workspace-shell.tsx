@@ -60,6 +60,9 @@ export function WorkspaceShell() {
   const [messageLimit, setMessageLimit] = useState(50);
   const [indexingDocIds, setIndexingDocIds] = useState<string[]>([]);
   const [retrievalMode, setRetrievalMode] = useState<RetrievalMode>("hybrid");
+  const [chatMode, setChatMode] = useState<"documents" | "general">("documents");
+  const [generalConsented, setGeneralConsented] = useState(false);
+  const [generalFallback, setGeneralFallback] = useState(true);
 
   // Explicit opt-in external processing consent (NEVER defaulted to true!)
   const [externalConsented, setExternalConsented] = useState(false);
@@ -171,6 +174,9 @@ export function WorkspaceShell() {
     setSelectedEvidenceId(null);
     setRetrievalOnlyResults([]);
     setExternalConsented(false);
+    setGeneralConsented(false);
+    setGeneralFallback(true);
+    setChatMode("documents");
     setConsentDialogOpen(false);
     setPendingConsentQuery(null);
     setChatError(null);
@@ -192,6 +198,22 @@ export function WorkspaceShell() {
       deletedDocIdsRef.current.clear();
       deletedConvIdsRef.current.clear();
       await apiClient.createSession("personal");
+      setHasSession(true);
+      await queryClient.invalidateQueries();
+    } catch (err) {
+      setLandingError(mapFriendlyErrorMessage(err));
+    } finally {
+      setPersonalLoading(false);
+    }
+  };
+
+  const handleStartGeneral = async () => {
+    setLandingError(null);
+    setPersonalLoading(true);
+    try {
+      sessionGenerationRef.current += 1;
+      await apiClient.createSession(capabilities?.personal_workspace_enabled ? "personal" : "demo");
+      setChatMode("general");
       setHasSession(true);
       await queryClient.invalidateQueries();
     } catch (err) {
@@ -349,7 +371,8 @@ export function WorkspaceShell() {
     mutationFn: () =>
       apiClient.createConversation({
         title: "New Conversation",
-        document_ids: selectedDocIds,
+        chat_mode: chatMode,
+        document_ids: chatMode === "general" ? [] : selectedDocIds,
       }),
     onSuccess: async (created) => {
       setActiveConvId(created.id);
@@ -389,10 +412,13 @@ export function WorkspaceShell() {
       return apiClient.sendChatTurn({
         conversation_id: activeConvId,
         query: vars.queryText,
-        document_ids: selectedDocIds.length > 0 ? selectedDocIds : null,
+        chat_mode: chatMode,
+        general_processing_consented: chatMode === "general" && (vars.consented ?? generalConsented),
+        allow_general_fallback: chatMode === "general" && generalFallback,
+        document_ids: chatMode === "general" ? null : (selectedDocIds.length > 0 ? selectedDocIds : null),
         retrieval_mode: retrievalMode,
         top_k: 5,
-        external_processing_consented: vars.consented ?? externalConsented,
+        external_processing_consented: chatMode === "documents" && (vars.consented ?? externalConsented),
         allow_retrieval_fallback: true,
       });
     },
@@ -425,7 +451,7 @@ export function WorkspaceShell() {
       if (sessionGenerationRef.current !== vars.sessionGeneration) {
         return;
       }
-      if (err instanceof ApiClientError && err.errorCode === "EXTERNAL_PROCESSING_CONSENT_REQUIRED") {
+      if (err instanceof ApiClientError && ["EXTERNAL_PROCESSING_CONSENT_REQUIRED", "GENERAL_PROCESSING_CONSENT_REQUIRED"].includes(err.errorCode)) {
         setPendingConsentQuery(vars.queryText);
         setConsentDialogOpen(true);
         return;
@@ -501,6 +527,7 @@ export function WorkspaceShell() {
       <LandingOnboarding
         onStartDemo={() => void handleStartDemo()}
         onStartPersonal={() => void handleStartPersonal()}
+        onStartGeneral={() => void handleStartGeneral()}
         demoLoading={demoLoading}
         demoProgressMessage={demoProgressMessage}
         canResumeDemo={canResumeDemo}
@@ -548,18 +575,26 @@ export function WorkspaceShell() {
         activeConversationId={activeConvId}
         session={sessionQuery.data ?? null}
         onSelectConversation={(id) => {
+          if (sendChatMutation.isPending || consentDialogOpen) return;
+          setChatMode(conversations.find((item) => item.id === id)?.chat_mode ?? "documents");
           setActiveConvId(id);
+          setLastFailedQuery(null);
+          setDrawerCitations([]);
+          setSelectedEvidenceId(null);
+          setRetrievalOnlyResults([]);
+          setEvidenceOpen(false);
           setMessageLimit(50);
           setChatError(null);
           setMobileSidebarOpen(false);
         }}
         onCreateConversation={async () => {
+          if (sendChatMutation.isPending || consentDialogOpen) return;
           await createConversationMutation.mutateAsync();
           setMobileSidebarOpen(false);
         }}
         onDeleteConversation={handleDeleteConversation}
         onResetSession={handleResetSession}
-        creatingConv={createConversationMutation.isPending}
+        creatingConv={createConversationMutation.isPending || sendChatMutation.isPending || consentDialogOpen}
       />
     </div>
   );
@@ -681,7 +716,20 @@ export function WorkspaceShell() {
             selectedDocIds={selectedDocIds}
             retrievalMode={retrievalMode}
             onChangeRetrievalMode={setRetrievalMode}
-            externalConsentGranted={externalConsented}
+            chatMode={chatMode}
+            onChangeChatMode={(mode) => {
+              if (mode === chatMode || sendChatMutation.isPending || consentDialogOpen) return;
+              setChatMode(mode);
+              setActiveConvId(null);
+              setMessageLimit(50);
+              setChatError(null);
+              setLastFailedQuery(null);
+              setDrawerCitations([]);
+              setSelectedEvidenceId(null);
+              setRetrievalOnlyResults([]);
+              setEvidenceOpen(false);
+            }}
+            externalConsentGranted={chatMode === "general" ? generalConsented : externalConsented}
             onRequestConsent={() => setConsentDialogOpen(true)}
             sampleQuestions={sampleQuestions}
             chatError={chatError}
@@ -699,8 +747,8 @@ export function WorkspaceShell() {
             }}
             retrievalOnlyResults={retrievalOnlyResults}
             sessionMode={activeSession?.mode ?? "demo"}
-            aiQuestionsUsed={activeSession?.ai_questions_used ?? 0}
-            maxAiQuestions={activeSession?.max_ai_questions ?? 20}
+            aiQuestionsUsed={chatMode === "general" ? (activeSession?.general_ai_questions_used ?? 0) : (activeSession?.ai_questions_used ?? 0)}
+            maxAiQuestions={chatMode === "general" ? (activeSession?.max_general_ai_questions ?? 30) : (activeSession?.max_ai_questions ?? 20)}
           />
         </main>
 
@@ -745,21 +793,26 @@ export function WorkspaceShell() {
       {/* Explicit consent gate dialog */}
       <ConsentDialog
         open={consentDialogOpen}
+        generalMode={chatMode === "general"}
+        allowFallback={generalFallback}
+        onChangeFallback={(value) => { setGeneralFallback(value); setGeneralConsented(false); }}
         onClose={() => {
           setConsentDialogOpen(false);
           setPendingConsentQuery(null);
         }}
         onUseRetrievalOnly={() => {
-          setExternalConsented(false);
+          if (chatMode === "general") setGeneralConsented(false);
+          else setExternalConsented(false);
           setConsentDialogOpen(false);
           const q = pendingConsentQuery;
           setPendingConsentQuery(null);
-          if (q) {
+          if (q && chatMode === "documents") {
             void handleSearchRetrievalOnly(q);
           }
         }}
         onAccept={() => {
-          setExternalConsented(true);
+          if (chatMode === "general") setGeneralConsented(true);
+          else setExternalConsented(true);
           setConsentDialogOpen(false);
           const q = pendingConsentQuery;
           setPendingConsentQuery(null);

@@ -50,6 +50,8 @@ class SessionResponse(BaseModel):
     max_upload_bytes: int
     max_pdf_pages: int = 100
     max_chunks_per_doc: int = 600
+    general_ai_questions_used: int = 0
+    max_general_ai_questions: int = 30
     ai_questions_used: int = 0
     max_ai_questions: int = 20
     public_demo_only: bool = False

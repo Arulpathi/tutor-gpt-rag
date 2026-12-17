@@ -503,6 +503,10 @@ def _execute_grounded_chat_locked(
             db.commit()
             db.refresh(conv)
 
+        if conv.chat_mode != "documents":
+            raise ConflictError(
+                "Start a document chat to ask about PDFs.", error_code="CHAT_MODE_MISMATCH"
+            )
         if conv.message_count + 2 > settings.max_messages_per_conversation:
             raise ConflictError(
                 f"Conversation reached its {settings.max_messages_per_conversation}-message limit. "

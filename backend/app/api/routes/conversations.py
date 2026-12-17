@@ -28,6 +28,7 @@ from backend.app.rag.chat_service import (
     execute_grounded_chat,
     parse_uuid_list,
 )
+from backend.app.rag.general_chat import execute_general_chat
 from backend.app.schemas.conversations import (
     ChatRequest,
     ChatResponse,
@@ -56,6 +57,7 @@ def _to_summary(conv: ConversationRecord) -> ConversationSummaryResponse:
     return ConversationSummaryResponse(
         id=conv.id,
         title=conv.title,
+        chat_mode=conv.chat_mode,  # type: ignore[arg-type]
         selected_document_ids=parse_uuid_list(conv.selected_document_ids_json),
         message_count=conv.message_count,
         created_at=conv.created_at,
@@ -126,6 +128,10 @@ def create_conversation(
             error_code="CONVERSATION_QUOTA_EXCEEDED",
         )
 
+    if payload.chat_mode == "general" and payload.document_ids:
+        raise UnprocessableEntityError(
+            "General chat cannot include documents.", error_code="GENERAL_DOCUMENT_SCOPE_FORBIDDEN"
+        )
     unique_doc_ids = list(dict.fromkeys(payload.document_ids))
     if unique_doc_ids:
         owned_docs = list(
@@ -142,6 +148,7 @@ def create_conversation(
     conv = ConversationRecord(
         session_id=session.id,
         title=payload.title,
+        chat_mode=payload.chat_mode,
         selected_document_ids_json=dump_uuid_list(unique_doc_ids),
         message_count=0,
         created_at=now,
@@ -291,6 +298,18 @@ async def chat_with_documents(
         ) from exc
 
     try:
+        if payload.chat_mode == "general":
+            return await anyio.to_thread.run_sync(
+                partial(
+                    execute_general_chat,
+                    session_factory,
+                    session_id=session.id,
+                    payload=payload,
+                    settings=settings,
+                    rate_limiter=rate_limiter,
+                    conversation_guard=conversation_guard,
+                )
+            )
         return await anyio.to_thread.run_sync(
             partial(
                 execute_grounded_chat,

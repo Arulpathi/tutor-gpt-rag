@@ -311,6 +311,9 @@ export interface components {
          * @description Authenticated multi-turn grounded Q&A request.
          */
         ChatRequest: {
+            chat_mode?: "documents" | "general";
+            general_processing_consented?: boolean;
+            allow_general_fallback?: boolean;
             /** Conversation Id */
             conversation_id?: string | null;
             /** Query */
@@ -374,7 +377,7 @@ export interface components {
              * Retrieval Mode
              * @enum {string}
              */
-            retrieval_mode: "dense" | "bm25" | "hybrid";
+            retrieval_mode: "dense" | "bm25" | "hybrid" | "general";
             /** Retrieval Latency Ms */
             retrieval_latency_ms: number;
             /** Generation Latency Ms */
@@ -429,6 +432,7 @@ export interface components {
          * @description Request to create a session-scoped grounded Q&A conversation.
          */
         ConversationCreateRequest: {
+            chat_mode?: "documents" | "general";
             /**
              * Title
              * @default New Conversation
@@ -549,6 +553,7 @@ export interface components {
          * @description Conversation metadata without message payload.
          */
         ConversationSummaryResponse: {
+            chat_mode?: "documents" | "general";
             /**
              * Id
              * Format: uuid
@@ -876,6 +881,8 @@ export interface components {
          * @description Sanitized session state returned to the authenticated client.
          */
         SessionResponse: {
+            general_ai_questions_used?: number;
+            max_general_ai_questions?: number;
             /**
              * Session Id
              * Format: uuid

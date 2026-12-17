@@ -34,6 +34,9 @@ class SessionRecord(Base):
     __table_args__ = (
         CheckConstraint("mode IN ('demo', 'personal')", name="ck_sessions_valid_mode"),
         CheckConstraint("ai_questions_used >= 0", name="ck_sessions_ai_questions_non_negative"),
+        CheckConstraint(
+            "general_ai_questions_used >= 0", name="ck_sessions_general_ai_non_negative"
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
@@ -41,6 +44,7 @@ class SessionRecord(Base):
     csrf_token: Mapped[str] = mapped_column(String(64), nullable=False)
     mode: Mapped[str] = mapped_column(String(20), nullable=False, default="demo")
     ai_questions_used: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    general_ai_questions_used: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now
     )
@@ -203,6 +207,7 @@ class ConversationRecord(Base):
     __tablename__ = "conversations"
     __table_args__ = (
         CheckConstraint("message_count >= 0", name="ck_conversations_message_count_non_negative"),
+        CheckConstraint("chat_mode IN ('documents', 'general')", name="ck_conversations_chat_mode"),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
@@ -213,6 +218,7 @@ class ConversationRecord(Base):
         index=True,
     )
     title: Mapped[str] = mapped_column(String(160), nullable=False, default="New Conversation")
+    chat_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="documents")
     selected_document_ids_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
     message_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(
