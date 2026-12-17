@@ -123,3 +123,14 @@ def test_provider_fallback_is_bounded_and_consent_gated(tmp_path: Path, monkeypa
                 )
                 == 1
             )
+
+
+def test_local_greetings_match_language_without_ai(tmp_path: Path):
+    app = _build_chat_app(tmp_path)
+    with TestClient(app) as client:
+        csrf = client.post("/api/v1/sessions").json()["csrf_token"]
+        for query, reply in [("namaste", "नमस्ते"), ("Vanakkam!", "வணக்கம்")]:
+            body = _chat(client, csrf, query=query).json()
+            assert body["answer_text"].startswith(reply)
+            assert body["outbound_attempts"] == 0
+        assert client.get("/api/v1/sessions/current").json()["general_ai_questions_used"] == 0
