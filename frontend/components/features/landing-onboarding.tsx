@@ -8,6 +8,7 @@ import { ThemeToggle } from "@/components/theme-toggle";
 export interface LandingOnboardingProps {
   onStartDemo: () => void;
   onStartPersonal: () => void;
+  onStartGeneral?: () => void;
   demoLoading: boolean;
   demoProgressMessage?: string | null;
   canResumeDemo?: boolean;
@@ -44,6 +45,7 @@ const WORKFLOW_STEPS = [
 export function LandingOnboarding({
   onStartDemo,
   onStartPersonal,
+  onStartGeneral,
   demoLoading,
   demoProgressMessage = null,
   canResumeDemo = false,
@@ -85,6 +87,7 @@ export function LandingOnboarding({
               sample demo or open a temporary personal workspace for your own digital study PDFs.
             </p>
 
+            {onStartGeneral && <div className="mt-5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-4 flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold text-sm">General AI Chat</h2><p className="mt-1 text-xs text-[var(--text-secondary)]">Ask a question or practice a topic without uploading PDFs.</p></div><Button variant="primary" disabled={demoLoading || personalLoading} onClick={onStartGeneral}>Start General Chat</Button></div>}
             <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-4 flex flex-col justify-between gap-3">
                 <div>

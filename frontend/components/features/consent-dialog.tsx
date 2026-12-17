@@ -6,6 +6,9 @@ import { Button } from "@/components/ui/primitives";
 
 export interface ConsentDialogProps {
   open: boolean;
+  generalMode?: boolean;
+  allowFallback?: boolean;
+  onChangeFallback?: (value: boolean) => void;
   onAccept: () => void;
   onUseRetrievalOnly: () => void;
   onClose: () => void;
@@ -18,6 +21,9 @@ export function ConsentDialog(props: ConsentDialogProps) {
 
 function ConsentDialogInner({
   onAccept,
+  generalMode = false,
+  allowFallback = true,
+  onChangeFallback,
   onUseRetrievalOnly,
   onClose,
 }: ConsentDialogProps) {
@@ -64,12 +70,18 @@ function ConsentDialogInner({
             External LLM Processing Disclosure &amp; Consent
           </h1>
           <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            Review how document excerpts are processed before enabling AI answer synthesis.
+            {generalMode ? "Review how general chat prompts are processed before enabling AI." : "Review how document excerpts are processed before enabling AI answer synthesis."}
           </p>
         </div>
       </div>
 
-      <ul className="mt-4 space-y-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs text-[var(--text-secondary)] leading-relaxed">
+      {generalMode ? (
+        <div className="mt-4 space-y-3 rounded-lg border border-[var(--border-subtle)] p-3.5 text-xs text-[var(--text-secondary)]">
+          <p>Your general questions and recent general-chat history may be sent to Cloudflare Workers AI. Uploaded PDFs, retrieved excerpts and document-chat history are excluded. General answers are not source-verified.</p>
+          <p>Do not enter sensitive or confidential information. Resetting TutorGPT removes local session data but cannot retract content already sent to external providers.</p>
+          <label className="flex items-start gap-2"><input type="checkbox" checked={allowFallback} onChange={(e) => onChangeFallback?.(e.target.checked)} /> Allow a limited Groq fallback if Cloudflare is unavailable.</label>
+        </div>
+      ) : <ul className="mt-4 space-y-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs text-[var(--text-secondary)] leading-relaxed">
         <li>
           <strong className="text-[var(--text-primary)]">Local embeddings:</strong> Vector
           embeddings (<code className="font-mono">BAAI/bge-small-en-v1.5</code>) are computed
@@ -86,7 +98,7 @@ function ConsentDialogInner({
           is running. Reset Session deletes your active workspace, but cannot erase data already
           sent to Groq. Do not upload confidential, personal, or sensitive documents.
         </li>
-      </ul>
+      </ul>}
 
       <label
         htmlFor={checkboxId}
@@ -100,9 +112,7 @@ function ConsentDialogInner({
           className="mt-1 h-4 w-4 rounded border-[var(--border-subtle)] accent-[var(--accent-primary)]"
         />
         <span>
-          I acknowledge that selected document excerpts and chat prompts may be transmitted to an
-          external LLM provider (Groq) for answer generation, and this workspace contains no
-          confidential data.
+          {generalMode ? "I consent to external processing of my general chat prompts by Cloudflare and, if enabled above, Groq. I will not submit confidential data." : "I acknowledge that selected document excerpts and chat prompts may be transmitted to an external LLM provider (Groq) for answer generation, and this workspace contains no confidential data."}
         </span>
       </label>
 
@@ -110,9 +120,9 @@ function ConsentDialogInner({
         <Button variant="ghost" onClick={onClose}>
           Cancel
         </Button>
-        <Button variant="outline" onClick={onUseRetrievalOnly}>
+        {!generalMode && <Button variant="outline" onClick={onUseRetrievalOnly}>
           Decline — Use Retrieval-Only Search
-        </Button>
+        </Button>}
         <Button
           variant="primary"
           disabled={!checked}

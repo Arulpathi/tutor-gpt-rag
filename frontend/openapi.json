@@ -846,6 +846,25 @@
             "type": "boolean",
             "title": "Allow Retrieval Fallback",
             "default": true
+          },
+          "chat_mode": {
+            "type": "string",
+            "enum": [
+              "documents",
+              "general"
+            ],
+            "default": "documents",
+            "title": "Chat Mode"
+          },
+          "general_processing_consented": {
+            "type": "boolean",
+            "default": false,
+            "title": "General Processing Consented"
+          },
+          "allow_general_fallback": {
+            "type": "boolean",
+            "default": false,
+            "title": "Allow General Fallback"
           }
         },
         "type": "object",
@@ -905,7 +924,8 @@
             "enum": [
               "dense",
               "bm25",
-              "hybrid"
+              "hybrid",
+              "general"
             ],
             "title": "Retrieval Mode"
           },
@@ -1046,6 +1066,15 @@
             "type": "array",
             "maxItems": 20,
             "title": "Document Ids"
+          },
+          "chat_mode": {
+            "type": "string",
+            "enum": [
+              "documents",
+              "general"
+            ],
+            "default": "documents",
+            "title": "Chat Mode"
           }
         },
         "type": "object",
@@ -1352,6 +1381,15 @@
             "type": "string",
             "format": "date-time",
             "title": "Updated At"
+          },
+          "chat_mode": {
+            "type": "string",
+            "enum": [
+              "documents",
+              "general"
+            ],
+            "default": "documents",
+            "title": "Chat Mode"
           }
         },
         "type": "object",
@@ -2103,6 +2141,16 @@
             "type": "boolean",
             "title": "Personal Workspace Enabled",
             "default": false
+          },
+          "general_ai_questions_used": {
+            "type": "integer",
+            "default": 0,
+            "title": "General Ai Questions Used"
+          },
+          "max_general_ai_questions": {
+            "type": "integer",
+            "default": 30,
+            "title": "Max General Ai Questions"
           }
         },
         "type": "object",

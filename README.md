@@ -114,3 +114,13 @@ python -m eval.run_generation_eval --mode fake --embedding-provider fastembed --
 ```
 
 See [docs/API.md](docs/API.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SECURITY.md](docs/SECURITY.md), [docs/EVALUATION.md](docs/EVALUATION.md), [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), [docs/INTERVIEW_GUIDE.md](docs/INTERVIEW_GUIDE.md), and [docs/PROGRESS.md](docs/PROGRESS.md).
+
+## P5 — General AI and study tools
+
+Use **General Chat** without a PDF, or **Ask PDFs** for citation-validated RAG. General and document chats are separate immutable conversation modes; general requests cannot include documents and only their own recent conversation messages are sent to external AI. Separate consent covers Cloudflare Workers AI and optional Groq fallback. No live web search is provided.
+
+- General chat: 30 attempted AI turns per session; no AI call for standalone greetings. PDF chat: 20 questions in the production personal workspace.
+- Cloudflare: fixed Gemma 4 26B A4B model, Workers Free only. Set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` as server-only Render environment values. Never commit them. No paid plan or prepaid credits needed. Daily app caps: 120 attempts and 7,500 estimated neurons (whichever is exhausted first), with a six-per-minute cap. Provider limits may be lower; verify the active account's free plan and model eligibility before enabling.
+- The opt-in Groq fallback admits at most 10 general attempts per rolling day and also consumes the existing shared Groq limits. No automatic general fallback for RAG answers. Every external attempt is budgeted before transmission, including failures.
+- Study-tools shortcuts generate grounded notes, flashcards and practice questions through the existing RAG verification path. Export an answer as Markdown using its Export button.
+- Apply Alembic `0006_p5_general_chat` before deploying the new backend; existing conversations remain document chats, and existing document question counters are retained. Test on a Neon branch first. Downgrade refuses to relabel general histories as grounded content.

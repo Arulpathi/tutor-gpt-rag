@@ -11,6 +11,7 @@ class ConversationCreateRequest(BaseModel):
     """Request to create a session-scoped grounded Q&A conversation."""
 
     title: str = Field(default="New Conversation", min_length=1, max_length=160)
+    chat_mode: Literal["documents", "general"] = "documents"
     document_ids: list[UUID] = Field(default_factory=list, max_length=20)
 
     @field_validator("title")
@@ -73,6 +74,7 @@ class ConversationSummaryResponse(BaseModel):
 
     id: UUID
     title: str
+    chat_mode: Literal["documents", "general"] = "documents"
     selected_document_ids: list[UUID]
     message_count: int
     created_at: datetime
@@ -109,6 +111,9 @@ class ChatRequest(BaseModel):
     """Authenticated multi-turn grounded Q&A request."""
 
     conversation_id: UUID | None = None
+    chat_mode: Literal["documents", "general"] = "documents"
+    general_processing_consented: bool = False
+    allow_general_fallback: bool = False
     query: str = Field(..., min_length=1, max_length=2000)
     document_ids: list[UUID] | None = Field(default=None, max_length=20)
     retrieval_mode: Literal["dense", "bm25", "hybrid"] = "hybrid"
@@ -154,7 +159,7 @@ class ChatResponse(BaseModel):
     answer_text: str
     segments: list[ChatAnswerSegment]
     citations: list[VerifiedCitation]
-    retrieval_mode: Literal["dense", "bm25", "hybrid"]
+    retrieval_mode: Literal["dense", "bm25", "hybrid", "general"]
     retrieval_latency_ms: float
     generation_latency_ms: float | None = None
     provider: str
