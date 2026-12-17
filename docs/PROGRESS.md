@@ -68,7 +68,7 @@
 
 ---
 
-## Completed Milestone (Pending PR Review): P4 — Personal Document Workspace (`feature/p4-personal-document-workspace`)
+## Historical Milestone: P4 — Personal Document Workspace (`feature/p4-personal-document-workspace`)
 
 - [x] **Dual Server-Enforced Workspace Modes & Feature Flag (`config.py`, `security.py`, `sessions.py`, `documents.py`):** Added `GET /api/v1/sessions/capabilities`, `SessionCreateRequest` (`mode` = `'demo' | 'personal'`), fail-closed `403 PERSONAL_WORKSPACE_DISABLED` when `PUBLIC_DEMO_ONLY_MODE=true` or `PERSONAL_WORKSPACE_ENABLED=false`, strict SHA-256 demo-session lock (`403 PUBLIC_SYNTHETIC_DEMO_ONLY`), and `resolve_session_limits` clamping personal defaults (`2` docs, `2 MiB` PDF, `4 MiB` storage, `20` pages, `40` chunks, `7200s` TTL, `5` AI turns) cleanly under stricter global limits.
 - [x] **Additive Migration & Restart-Resistant Global Budgets (`0005_p4_workspace_modes`, `budgets.py`, `chat_service.py`):** Added `sessions.mode`, `sessions.ai_questions_used`, and `global_budget_windows` table with PostgreSQL `SELECT ... FOR UPDATE` windowed accounting (`global:personal_sessions`, `global:ingestions`, `global:outbound_llm`) enforcing `429` + `Retry-After` across restarts and session rotation while keeping retrieval-only search operational after `5/5` AI turns.
@@ -78,4 +78,16 @@
   - **Real PostgreSQL 16 (`pgvector`) + Qdrant v1.13.4 Integration Suite + Alembic `0005` Cycle:** `alembic upgrade head -> downgrade 0004 -> upgrade head` verified; **`17 passed, 0 skipped`** (`7` `test_postgres_integration.py` incl. multi-worker `global:ingestions` PG lock concurrency + fixed cookie cleanup, `4` `test_pgvector_integration.py` equivalence, `6` `test_vector_store.py`).
   - **`512 MiB / 0.1 CPU` Production `pgvector` Container Benchmark (`PERSONAL_WORKSPACE_ENABLED=true`):** Container `/ready` in `40.68s`; 8-chunk PDF `17.97s` upload / `56.39s` cold index; 14-chunk PDF `17.90s` upload / `45.89s` warm index; hybrid search `1.69s`; `5` chat turns `1.50s`–`2.50s`; `422` (`3rd doc` & `21 pages`), `429` (`6th AI Q`), and `[201, 503]` concurrency enforced; **`PeakMiB = 481.81 / 512.0 MiB` (`OOMKilled = false`)**.
   - **Frontend & Playwright Suites:** `npm run typecheck` (`0` errors), `npm run lint` (`0` errors), Vitest (`30 passed` across `7` files), `npm run build` (`4/4` demo PDFs bundled), `mocked-workspace.spec.ts` (`1 passed`), and real-stack `real-stack.spec.ts` (`1 passed` covering both Demo + Study My Documents personal workflow + `4` updated screenshots in `docs/screenshots/*.png`).
-- [ ] **Remaining P4 Rollout Gate (Paused Pending Review):** Open P4 PR, pass all 6 CI checks, and await approval before migrating Neon (`0005_p4_workspace_modes`) or toggling `PUBLIC_DEMO_ONLY_MODE=false` + `PERSONAL_WORKSPACE_ENABLED=true` in live production.
+- [x] **P4 rollout:** PR #10 merged; Neon migration and personal mode subsequently deployed.
+
+
+## Production closure checkpoint — 17 December 2026
+
+- [x] P5/P6 general chat, study tools, language selection, streaming and local saved chats deployed.
+- [x] PRs #15–#17 improve filename-based document selection, multilingual greetings, answer-script validation and safe quotation fallback.
+- [x] PR #17 merged at `9a2d36ee13021b1f5749bb55df4b760afba6a1ac`; [main CI 50106823627](https://github.com/Arulpathi/tutor-gpt-rag/actions/runs/50106823627) passed 6/6.
+- [x] Render Free backend and Vercel frontend deployed; public health returned configuration/database/pgvector ready.
+- [x] Synthetic Project Planning PDF live smoke: upload, ready index, Tamil + Hindi grounded responses (one Groq request and one citation each), then test session deletion. No private PDFs used.
+- [x] Current production Ask PDFs and General Chat screenshots captured. Historical screenshots retained and labeled in README.
+- [ ] User acceptance with own nonconfidential PDFs. Do not mark complete until explicitly confirmed.
+- [ ] Optional future features remain outside the portfolio release scope. No new paid services or higher limits required.

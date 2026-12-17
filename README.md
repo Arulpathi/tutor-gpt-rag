@@ -1,7 +1,7 @@
 # TutorGPT — Citation-Grounded AI Document Intelligence
 
-> **Current Status:** **P0–P4 deployed; P4.1 capacity and reliability profile requires its constrained benchmark before rollout.**  
-> **Live public site:** [TutorGPT](https://tutorgpt-tawny.vercel.app/) → [Render Free backend](https://tutorgpt-backend.onrender.com) (Singapore, 512 MiB RAM) + Neon Free PostgreSQL / pgvector at Alembic `0005_p4_workspace_modes`. Demo and personal modes are available; no paid plan is required for the tested portfolio workload.  
+> **Current Status:** **P0–P6 deployed with multilingual reliability corrections (PR #15–#17). Final personal acceptance is pending.**  
+> **Live public site:** [TutorGPT](https://tutorgpt-tawny.vercel.app/) → [Render Free backend](https://tutorgpt-backend.onrender.com) (Singapore, 512 MiB RAM) + Neon Free PostgreSQL / pgvector with the production pgvector adapter. Demo, personal PDF workspaces and General Chat are available; no paid plan is required for the tested portfolio workload.  
 > **Live Groq Evaluation:** **Measured** (`openai/gpt-oss-20b` + real `FastEmbed`: `1` capability probe + `16` `dev` + `16` untouched `held_out` = `35 / 40` HTTP attempts; held-out `1.000` verified citations, `0.769` lexical / `13/13` human-verified answers, `0` isolation/stale violations — full numbers & failure cases in [`docs/EVALUATION.md`](docs/EVALUATION.md)).  
 > **Repository Visibility & License:** `Arulpathi/tutor-gpt-rag` and `Arulpathi/TutorGPT` remain **Private**; no open-source license file has been selected yet pending final ownership/dependency review.
 
@@ -24,7 +24,7 @@
 
 ---
 
-## Implemented (P0–P3 Prep) vs. Pending User Secret/Approval Gates
+## Implementation history and rollout milestones
 
 - **Implemented in P0–P1C (Merged to `main`):**
   - FastAPI modular monolith (`backend/app/main.py`, v`0.4.0`) with zero network calls or weight downloads at import time
@@ -48,7 +48,7 @@
   - **Dual Server-Enforced Workspace Modes (`sessions.mode` = `'demo' | 'personal'`):** `GET /api/v1/sessions/capabilities` advertises active mode support (`PUBLIC_DEMO_ONLY_MODE=true` + `PERSONAL_WORKSPACE_ENABLED=false` stays locked to synthetic demo in production until enabled). `Explore Demo` retains the curated 4-PDF synthetic SHA-256 allowlist (`403 PUBLIC_SYNTHETIC_DEMO_ONLY` on arbitrary PDFs even when personal mode is enabled); `Study My Documents` enforces `2` PDFs / session, `2 MiB` / PDF, `4 MiB` total storage, `20` pages / PDF, `40` chunks / PDF, `2`-hour session expiry (`7200s`), `5` persisted AI questions (`ai_questions_used`), and `1` concurrent ingestion / indexing slot (initial conservative production profile; always clamped against stricter global settings).
   - **Restart-Resistant PostgreSQL Global Budgets (Alembic `0005_p4_workspace_modes`):** Adds `sessions.mode`, `sessions.ai_questions_used`, and `global_budget_windows` table (`FOR UPDATE` row-locked windowed counters in `backend/app/storage/budgets.py`) for `global:personal_sessions` (`20/hr`), `global:ingestions` (`30/hr`), and `global:outbound_llm`, preventing session-churn bypass across process restarts (`429` + `Retry-After`).
   - **Usability & Privacy Upgrades:** Dual landing cards (`Explore Demo` vs. `Study My Documents`), dynamic personal quota + 2-hour temporary expiry & confidentiality notices (`ConsentDialog`, `DocumentLibrary`), failed-upload retry controls, no-indexed-document onboarding state, `AI Questions: used/max` badge with live `["session"]` cache invalidation, and `512 MiB / 0.1 CPU` container validation (`481.81 MiB` peak, `OOMKilled=false`, `422`/`429`/`503` limits verified).
-- **Remaining Rollout Gates / Post-V1:**
+- **P4.1 profile and optional post-V1 scope (historical rollout notes):**
   - P4.1 production profile in [`render.yaml`](render.yaml): 4 PDFs, 3 MiB each, 30 pages/60 chunks per document, 12 MiB session storage, 10 AI questions, and 6-hour new sessions. Existing session expiration timestamps are not extended.
   - P4.1 adds a single caller-budgeted JSON-object recovery for rejected Groq strict-output requests, retaining local schema and quote verification. Shared persistent outbound budgets are 30 attempts/hour, 60 attempts/day, 6 attempts/minute; retries count, and budget denial before transmission does not spend a session question.
   - Capacity gate: [`.github/workflows/p41-capacity.yml`](.github/workflows/p41-capacity.yml) validates 4 maximum-page synthetic PDFs, 240 chunks, 10 questions, quota/backpressure enforcement, each indexing operation under 120s, and at least 64 MiB memory headroom under 512 MiB/0.1 CPU. Uses fake LLM, not live Groq. Pass is required before deploying larger limits; a representative workload is not proof against every possible PDF.
@@ -56,7 +56,15 @@
 
 ---
 
-## Application Screenshots (Captured from Live 4-Service Stack)
+## Application screenshots
+
+**Current production workspace (17 December 2026)**
+
+| Ask PDFs | General Chat |
+| :---: | :---: |
+| ![Personal PDF workspace](docs/screenshots/p6-pdf-workspace-live.jpg) | ![General chat workspace](docs/screenshots/p6-general-chat-live.jpg) |
+
+**Earlier local full-stack screenshots (P4)**
 
 | Desktop Landing (`1440x900`) | Desktop Demo & Evidence Drawer (`1440x900`) | Personal PDFs Workspace (`1440x900`) | Mobile Workspace (`390x844`) |
 | :---: | :---: | :---: | :---: |
@@ -134,3 +142,12 @@ Use **General Chat** without a PDF, or **Ask PDFs** for citation-validated RAG. 
 - Guest expiry and server-wide/per-session request budgets remain unchanged; exports are local files, not cloud accounts or server-side persistent history.
 - No new database migration, paid infrastructure, or provider credentials are required for this release.
 - Saved chats are opt-in, password-encrypted local profiles on one browser. Saved copies persist independently of the guest session until explicitly removed or site data is cleared.
+
+
+### Production verification — 17 December 2026
+
+- Release `9a2d36ee13021b1f5749bb55df4b760afba6a1ac` (PR #17) is live on Render Free and Vercel. [Post-merge CI](https://github.com/Arulpathi/tutor-gpt-rag/actions/runs/50106823627) passed all six jobs, including Docker health, backend tests, PostgreSQL/Qdrant and pgvector integration, dependency audit, frontend checks, and real browser E2E.
+- Public same-origin health returned HTTP 200 with configuration, database and pgvector ready. A synthetic Project Planning PDF uploaded and indexed successfully; the same English question produced valid Tamil and Hindi answers with one verified citation each and one actual Groq request per language. The isolated test session was deleted. These two checks are smoke tests, not a broad multilingual evaluation.
+- PDF mode automatically narrows retrieval if the question uniquely names an indexed PDF and no explicit selection is active. Manual selection takes priority. Standalone multilingual greetings are handled locally. Tamil and Hindi generation checks the selected script; repair is bounded by the existing provider-attempt budget. Unverifiable translated quotations trigger safe original excerpts when fallback is enabled.
+- Current personal profile: 4 PDFs, 3 MiB each, 12 MiB total, 30 pages and 60 chunks per PDF, six-hour temporary session, 20 document-chat questions and 30 general-chat attempted AI turns per session. Shared Groq caps: 6 attempts/minute, 30/hour, 60/day. Providers can enforce lower limits; no unlimited free inference is promised.
+- Remaining acceptance: verify real nonconfidential user PDFs in an actual browser session. Repository remains private; no license or visibility change is included. Existing evaluation artifacts preserve their original scope and metrics.
