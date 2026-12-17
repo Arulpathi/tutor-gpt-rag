@@ -43,6 +43,7 @@ from backend.app.rag.context_budget import (
 from backend.app.rag.prompting import (
     ANSWER_JSON_SCHEMA,
     SYSTEM_GROUNDING_PROMPT,
+    build_citation_repair_messages,
     build_grounded_messages,
     build_json_repair_messages,
 )
@@ -68,6 +69,24 @@ _FOLLOWUP_TRIGGER_RE = re.compile(
     r"\b(it|its|they|them|their|that|this|those|these|above|previous|"
     r"advantage|advantages|disadvantage|disadvantages|difference|differ|compare)\b",
     re.IGNORECASE,
+)
+_FORMAT_ONLY_RE = re.compile(
+    r"^(?:please\s+)?(?:in\s+\d+\s+(?:lines?|words?|sentences?|points?|paragraphs?)|"
+    r"(?:make\s+it\s+)?(?:shorter|longer|simpler)|expand(?:\s+(?:it|that))?|"
+    r"(?:explain|summarize)\s+(?:it|that|this)(?:\s+further)?)\s*[.!?]*$",
+    re.IGNORECASE,
+)
+_GREETING_RE = re.compile(
+    r"(?:hi|hey|hello|good\s+(?:morning|afternoon|evening)|thanks|thank\s+you)\s*[!.]*",
+    re.IGNORECASE,
+)
+_REPAIRABLE_CITATION_FAILURES = frozenset(
+    {
+        "EMPTY_SEGMENTS_IN_ANSWERED_STATUS",
+        "MISSING_SEGMENT_CITATIONS",
+        "UNKNOWN_EVIDENCE_ID",
+        "QUOTE_MISMATCH",
+    }
 )
 _REDACTED_RESPONSE_TEXT = "[Response redacted because a cited source document was deleted.]"
 _REDACTED_ERROR_CODE = "SOURCE_DELETED_REDACTED"
@@ -208,7 +227,15 @@ def _build_followup_retrieval_query(
     if not prior_user_turns:
         return cleaned
 
-    combined = f"{prior_user_turns[-1]} {cleaned}"
+    # Consecutive format-only requests (e.g. 'in 5 lines', then 'in 10 lines')
+    # should continue retrieving the subject rather than only searching for formatting words.
+    prior_topic = next(
+        (turn for turn in reversed(prior_user_turns) if not _FORMAT_ONLY_RE.fullmatch(turn)),
+        prior_user_turns[-1],
+    )
+    if _FORMAT_ONLY_RE.fullmatch(cleaned) and not _FORMAT_ONLY_RE.fullmatch(prior_topic):
+        return prior_topic[:max_query_chars].strip()
+    combined = f"{prior_topic} {cleaned}"
     return combined[:max_query_chars].strip()
 
 
@@ -340,6 +367,14 @@ def execute_grounded_chat(
         raise UnprocessableEntityError(
             f"Query exceeds maximum length ({settings.max_chat_message_chars} chars).",
             error_code="QUERY_TOO_LONG",
+        )
+
+    # Standalone greetings are not document questions. Never spend retrieval, consent,
+    # or AI budget on them, including for direct API clients.
+    if _GREETING_RE.fullmatch(cleaned_query):
+        raise UnprocessableEntityError(
+            "Hello! Ask a question about your PDFs to get a cited answer. No AI question was used.",
+            error_code="NON_DOCUMENT_GREETING",
         )
 
     # Consent gate before any external provider transmission
@@ -506,6 +541,10 @@ def _execute_grounded_chat_locked(
         )
         conversation_id = conv.id
 
+    generation_question = cleaned_query
+    if _FORMAT_ONLY_RE.fullmatch(cleaned_query) and retrieval_query != cleaned_query:
+        generation_question = f"Previous topic: {retrieval_query}\nCurrent request: {cleaned_query}"
+
     # Phase 2: Execute retrieval (enforces ready status, session ownership, and PG revalidation)
     retrieval_resp = execute_retrieval_search(
         session_factory,
@@ -532,7 +571,7 @@ def _execute_grounded_chat_locked(
 
     budget_result = build_bounded_context(
         system_prompt=SYSTEM_GROUNDING_PROMPT,
-        question=cleaned_query,
+        question=generation_question,
         history_messages=history_messages,
         retrieved_items=retrieval_resp.results,
         model_context_window=effective_window,
@@ -578,7 +617,7 @@ def _execute_grounded_chat_locked(
 
     # Phase 3: Bounded LLM generation + JSON validation + pre-attempt authorization & budgets
     prompt_messages = build_grounded_messages(
-        question=cleaned_query,
+        question=generation_question,
         evidence=budget_result.included_evidence,
         history=budget_result.included_history,
     )
@@ -595,6 +634,7 @@ def _execute_grounded_chat_locked(
     total_gen_latency = 0.0
     max_attempts = 1 + settings.groq_max_retries
     structured_answer = None
+    verification = None
     last_error: LLMProviderError | RateLimitError | None = None
     last_schema_error: str | None = None
     active_messages = prompt_messages
@@ -716,7 +756,41 @@ def _execute_grounded_chat_locked(
 
         parsed_obj, schema_err = validate_structured_json(gen_resp.raw_text)
         if parsed_obj is not None:
+            with session_factory() as db:
+                candidate_verification = verify_citations_and_evidence(
+                    db,
+                    structured=parsed_obj,
+                    supplied_evidence=budget_result.included_evidence,
+                    session_id=session_id,
+                    expected_embedding_model=embedding_provider.model_name,
+                    expected_embedding_version=embedding_provider.model_version,
+                )
+            failure = candidate_verification.failure_reason
+            if (
+                failure is not None
+                and failure in _REPAIRABLE_CITATION_FAILURES
+                and provider_invocations < max_attempts
+            ):
+                repair_messages = build_citation_repair_messages(
+                    prior_messages=prompt_messages, failure_reason=failure
+                )
+                try:
+                    validate_serialized_prompt_budget(
+                        repair_messages,
+                        response_json_schema=ANSWER_JSON_SCHEMA,
+                        model_context_window=effective_window,
+                        max_output_tokens=settings.groq_max_output_tokens,
+                        safety_margin_tokens=settings.chat_prompt_safety_margin_tokens,
+                    )
+                except UnprocessableEntityError:
+                    # The repair cannot fit. Keep the original safe refusal.
+                    pass
+                else:
+                    active_messages = repair_messages
+                    attempt_is_repair = True
+                    continue
             structured_answer = parsed_obj
+            verification = candidate_verification
             last_schema_error = None
             break
 
@@ -852,16 +926,8 @@ def _execute_grounded_chat_locked(
             expected_embedding_version=embedding_provider.model_version,
         )
 
-    # Phase 4: Verify citations, quotes, session expiry, and PG ownership before persisting
-    with session_factory() as db:
-        verification = verify_citations_and_evidence(
-            db,
-            structured=structured_answer,
-            supplied_evidence=budget_result.included_evidence,
-            session_id=session_id,
-            expected_embedding_model=embedding_provider.model_name,
-            expected_embedding_version=embedding_provider.model_version,
-        )
+    # Phase 4: Persist only the verified result; final transactional authorization remains.
+    assert verification is not None
 
     return _persist_and_return_turn(
         session_factory,

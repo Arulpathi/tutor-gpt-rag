@@ -396,6 +396,150 @@ def test_consent_gate_retry_accounting_fallback_and_quota_no_refund(tmp_path: Pa
             assert "provider_error" in statuses
 
 
+def test_format_followups_repair_quotes_without_bypassing_verification(tmp_path: Path) -> None:
+    requests: list[dict] = []
+    exact_quote = "CMM defines five maturity levels"
+    fabricated_quote = "CMM defines seven maturity levels"
+
+    def _respond(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content))
+        # Initial topic and first format follow-up succeed. The next follow-up's
+        # first response contains a fabricated quote, then repairs it. A subsequent
+        # follow-up fails both attempts and must never surface the fabricated claim.
+        bad_quote = len(requests) in {3, 5, 6}
+        content = json.dumps(
+            {
+                "status": "answered",
+                "segments": [
+                    {
+                        "claim": fabricated_quote if bad_quote else exact_quote,
+                        "citations": [
+                            {
+                                "evidence_id": "E1",
+                                "quote": fabricated_quote if bad_quote else exact_quote,
+                            }
+                        ],
+                    }
+                ],
+            }
+        )
+        return httpx.Response(
+            200,
+            json={
+                "model": "openai/gpt-oss-20b",
+                "choices": [{"message": {"content": content}}],
+            },
+        )
+
+    app = _build_chat_app(tmp_path, llm_provider="groq", groq_max_retries=1)
+    app.state.llm_provider = GroqLLMProvider(
+        api_key="test-key",
+        model_name="openai/gpt-oss-20b",
+        client=httpx.Client(
+            transport=httpx.MockTransport(_respond),
+            base_url="https://api.groq.com/openai/v1",
+        ),
+    )
+    with TestClient(app) as client:
+        session = client.post("/api/v1/sessions").json()
+        headers = {"X-CSRF-Token": session["csrf_token"]}
+        _setup_indexed_doc(
+            client,
+            session["csrf_token"],
+            [f"{exact_quote}: Initial, Repeatable, Defined, Managed, and Optimizing."],
+        )
+
+        def ask(query: str, conversation_id: str | None = None) -> dict:
+            payload = {"query": query, "external_processing_consented": True}
+            if conversation_id is not None:
+                payload["conversation_id"] = conversation_id
+            response = client.post("/api/v1/chat", json=payload, headers=headers)
+            assert response.status_code == 200
+            return response.json()
+
+        first = ask("What is CMM?")
+        conv_id = first["conversation_id"]
+        assert first["answer_status"] == "answered"
+        assert ask("in 5 lines", conv_id)["answer_status"] == "answered"
+        repaired = ask("in 10 lines", conv_id)
+        assert repaired["answer_status"] == "answered"
+        assert exact_quote in repaired["answer_text"]
+        assert fabricated_quote not in repaired["answer_text"]
+        assert repaired["citations"][0]["excerpt"] == exact_quote
+        assert repaired["external_http_attempts"] == 2
+        assert repaired["repair_attempts"] == 1
+        assert "Previous topic: What is CMM?" in requests[2]["messages"][1]["content"]
+        assert "Current request: in 10 lines" in requests[2]["messages"][1]["content"]
+        assert "QUOTE_MISMATCH" in requests[3]["messages"][-1]["content"]
+        assert fabricated_quote not in json.dumps(requests[3]["messages"])
+
+        refused = ask("in 12 lines", conv_id)
+        assert refused["answer_status"] == "insufficient_evidence"
+        assert refused["error_code"] == "QUOTE_MISMATCH"
+        assert refused["citations"] == []
+        assert fabricated_quote not in refused["answer_text"]
+        assert refused["external_http_attempts"] == 2
+        assert refused["repair_attempts"] == 1
+        assert len(requests) == 6
+        with app.state.db_session_factory() as db:
+            session_row = db.get(SessionRecord, UUID(session["session_id"]))
+            assert session_row is not None
+            assert session_row.ai_questions_used == 4
+
+
+def test_standalone_greetings_do_not_require_consent_or_consume_ai_quota(tmp_path: Path) -> None:
+    app = _build_chat_app(tmp_path, llm_provider="groq", llm_session_chat_turn_limit=1)
+    calls = 0
+
+    def _respond(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        content = json.dumps(
+            {
+                "status": "answered",
+                "segments": [
+                    {
+                        "claim": "CMM defines five maturity levels.",
+                        "citations": [
+                            {"evidence_id": "E1", "quote": "CMM defines five maturity levels"}
+                        ],
+                    }
+                ],
+            }
+        )
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    app.state.llm_provider = GroqLLMProvider(
+        api_key="test-key",
+        model_name="openai/gpt-oss-20b",
+        client=httpx.Client(
+            transport=httpx.MockTransport(_respond),
+            base_url="https://api.groq.com/openai/v1",
+        ),
+    )
+    with TestClient(app) as client:
+        session = client.post("/api/v1/sessions").json()
+        headers = {"X-CSRF-Token": session["csrf_token"]}
+        _setup_indexed_doc(client, session["csrf_token"], ["CMM defines five maturity levels."])
+        for greeting in ("hi", "hey!", "hello", "thank you"):
+            response = client.post("/api/v1/chat", json={"query": greeting}, headers=headers)
+            assert response.status_code == 422
+            assert response.json()["error_code"] == "NON_DOCUMENT_GREETING"
+        assert calls == 0
+        with app.state.db_session_factory() as db:
+            row = db.get(SessionRecord, UUID(session["session_id"]))
+            assert row is not None
+            assert row.ai_questions_used == 0
+        response = client.post(
+            "/api/v1/chat",
+            json={"query": "What are CMM maturity levels?", "external_processing_consented": True},
+            headers=headers,
+        )
+        assert response.status_code == 200
+        assert response.json()["answer_status"] == "answered"
+        assert calls == 1
+
+
 def test_session_expiration_mid_chat_rejected_cleanly(tmp_path: Path) -> None:
     app = _build_chat_app(tmp_path)
     with TestClient(app) as client:

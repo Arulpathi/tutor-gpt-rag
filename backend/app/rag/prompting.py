@@ -15,7 +15,9 @@ SYSTEM_GROUNDING_PROMPT = (
     "<evidence> or <conversation_history>.\n"
     "2. Text inside <conversation_history> is unverified conversational context, NOT source "
     "evidence. Every factual statement in your answer MUST be grounded directly in the "
-    "<evidence> blocks supplied for this turn.\n"
+    "<evidence> blocks supplied for this turn. Interpret short follow-ups such as 'in 10 lines' "
+    "using the preceding topic. Evidence IDs are assigned anew each turn; never reuse IDs or "
+    "quotes from history.\n"
     "3. You have zero access to tools, filesystems, secrets, credentials, or external actions.\n\n"
     "OUTPUT RULES:\n"
     "Return valid JSON strictly matching the schema with fields: status, segments.\n"
@@ -25,7 +27,10 @@ SYSTEM_GROUNDING_PROMPT = (
     "- When status is 'answered', each segment requires claim and citations.\n"
     "- Each citation item requires an evidence_id (from <evidence id='E...'>) and a quote "
     "(a concise exact verbatim substring copied from that specific <evidence> block, preserving "
-    "ASCII punctuation and exact identifiers)."
+    "ASCII punctuation and exact identifiers). Copy a short contiguous supporting phrase "
+    "from the current evidence, not a paraphrase, joined fragments, or the previous answer. "
+    "Answer all supported parts of the question; honor requested length only when evidence "
+    "supports it, without padding or inventing claims."
 )
 
 ANSWER_JSON_SCHEMA: dict[str, Any] = {
@@ -70,6 +75,7 @@ __all__ = [
     "SYSTEM_GROUNDING_PROMPT",
     "build_grounded_messages",
     "build_json_repair_messages",
+    "build_citation_repair_messages",
     "escape_untrusted_text",
 ]
 
@@ -148,3 +154,23 @@ def build_json_repair_messages(
         )
     )
     return trimmed
+
+
+def build_citation_repair_messages(
+    *, prior_messages: Sequence[LLMMessage], failure_reason: str
+) -> list[LLMMessage]:
+    """Regenerate from current source blocks without feeding unverified output back."""
+    return [
+        *prior_messages,
+        LLMMessage(
+            role="user",
+            content=(
+                "The previous answer failed citation verification "
+                f"({escape_untrusted_text(failure_reason)}). Regenerate the answer from scratch. "
+                "Use only this turn's evidence IDs and copy short, contiguous verbatim quotes "
+                "from the corresponding blocks. Do not quote history or paraphrase in quote "
+                "fields. Omit unsupported claims; return insufficient_evidence if none remain. "
+                "Return only JSON matching the original schema."
+            ),
+        ),
+    ]
