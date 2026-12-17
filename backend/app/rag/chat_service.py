@@ -654,6 +654,23 @@ def _execute_grounded_chat_locked(
         history=budget_result.included_history,
     )
 
+    script = {"Tamil": r"[அ-ஹ]", "Hindi": r"[अ-ह]"}.get(language)
+    if language:
+        instruction = {
+            "Tamil": "அனைத்து விளக்கங்களையும் தமிழில் எழுதுங்கள். Use Tamil script for claims.",
+            "Hindi": "सभी दावे हिन्दी में लिखें। Use Devanagari for claims.",
+            "English": "Write all claims in English.",
+        }[language]
+        prompt_messages = list(prompt_messages)
+        prompt_messages[0] = LLMMessage(
+            role="system",
+            content=SYSTEM_GROUNDING_PROMPT
+            + "\nREQUIRED OUTPUT LANGUAGE: "
+            + instruction
+            + " Only citations.quote must remain verbatim in the source language. "
+            "Keep JSON keys and status in English.",
+        )
+
     provider_invocations = 0
     external_http_attempts = 0
     fake_invocations = 0
@@ -797,6 +814,23 @@ def _execute_grounded_chat_locked(
                     expected_embedding_model=embedding_provider.model_name,
                     expected_embedding_version=embedding_provider.model_version,
                 )
+            if (
+                script
+                and candidate_verification.answer_status == "answered"
+                and not re.search(script, candidate_verification.answer_text)
+            ):
+                last_schema_error = "ANSWER_LANGUAGE_MISMATCH"
+                if provider_invocations < max_attempts:
+                    active_messages = [
+                        *prompt_messages,
+                        LLMMessage(
+                            role="user",
+                            content=f"Rewrite claims in {language} script. "
+                            "Preserve exact source quotes and the same JSON schema.",
+                        ),
+                    ]
+                    attempt_is_repair = True
+                continue
             failure = candidate_verification.failure_reason
             if (
                 failure is not None
@@ -940,7 +974,11 @@ def _execute_grounded_chat_locked(
             if payload.allow_retrieval_fallback
             else "provider_error",
             answer_text=(
-                "I couldn't verify the generated answer. Here are passages from your PDFs."
+                "தமிழில் பதிலை உருவாக்க முடியவில்லை. மூல ஆவணத்தின் பகுதிகள் கீழே உள்ளன."
+                if payload.allow_retrieval_fallback and language == "Tamil"
+                else "हिन्दी में उत्तर नहीं बन सका। नीचे मूल दस्तावेज़ के अंश हैं।"
+                if payload.allow_retrieval_fallback and language == "Hindi"
+                else "I couldn't verify the generated answer. Here are passages from your PDFs."
                 if payload.allow_retrieval_fallback
                 else "I couldn't verify the generated answer."
             ),

@@ -934,3 +934,43 @@ def test_bad_json_shows_only_real_source_passages(tmp_path: Path) -> None:
         assert body["answer_status"] == "retrieval_only_fallback"
         assert "Project planning" in body["citations"][0]["excerpt"]
         assert "bad model output" not in str(body)
+
+
+def test_tamil_repair_keeps_original_source_quote(tmp_path: Path) -> None:
+    attempts = []
+    quote = "Project planning defines scope."
+
+    def respond(request):
+        attempts.append(json.loads(request.content))
+        claim = quote if len(attempts) == 1 else "திட்டமிடல் பணியின் எல்லையை வரையறுக்கிறது."
+        obj = {
+            "status": "answered",
+            "segments": [{"claim": claim, "citations": [{"evidence_id": "E1", "quote": quote}]}],
+        }
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(obj)}}]})
+
+    app = _build_chat_app(tmp_path, llm_provider="groq", groq_max_retries=1)
+    app.state.llm_provider = GroqLLMProvider(
+        api_key="test-key",
+        model_name="openai/gpt-oss-20b",
+        client=httpx.Client(
+            transport=httpx.MockTransport(respond), base_url="https://api.groq.com/openai/v1"
+        ),
+    )
+    with TestClient(app) as client:
+        csrf = client.post("/api/v1/sessions").json()["csrf_token"]
+        _setup_indexed_doc(client, csrf, [quote])
+        body = client.post(
+            "/api/v1/chat",
+            headers={"X-CSRF-Token": csrf},
+            json={
+                "query": "Explain project planning",
+                "external_processing_consented": True,
+                "answer_language": "ta",
+            },
+        ).json()
+        assert body["answer_status"] == "answered"
+        assert "திட்டமிடல்" in body["answer_text"]
+        assert body["citations"][0]["excerpt"] == quote
+        assert body["external_http_attempts"] == 2
+        assert client.get("/api/v1/sessions/current").json()["ai_questions_used"] == 1
