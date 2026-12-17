@@ -114,6 +114,7 @@ class ChatRequest(BaseModel):
     chat_mode: Literal["documents", "general"] = "documents"
     general_processing_consented: bool = False
     allow_general_fallback: bool = False
+    answer_language: Literal["auto", "en", "ta", "hi"] = "auto"
     query: str = Field(..., min_length=1, max_length=2000)
     document_ids: list[UUID] | None = Field(default=None, max_length=20)
     retrieval_mode: Literal["dense", "bm25", "hybrid"] = "hybrid"

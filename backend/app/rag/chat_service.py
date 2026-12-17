@@ -67,13 +67,14 @@ from backend.app.storage.vector_store import VectorStore
 
 _FOLLOWUP_TRIGGER_RE = re.compile(
     r"\b(it|its|they|them|their|that|this|those|these|above|previous|"
-    r"advantage|advantages|disadvantage|disadvantages|difference|differ|compare)\b",
+    r"advantage|advantages|disadvantage|disadvantages|difference|differ|compare|example|examples)\b",
     re.IGNORECASE,
 )
 _FORMAT_ONLY_RE = re.compile(
     r"^(?:please\s+)?(?:in\s+\d+\s+(?:lines?|words?|sentences?|points?|paragraphs?)|"
-    r"(?:make\s+it\s+)?(?:shorter|longer|simpler)|expand(?:\s+(?:it|that))?|"
-    r"(?:explain|summarize)\s+(?:it|that|this)(?:\s+further)?)\s*[.!?]*$",
+    r"(?:make\s+it\s+)?(?:shorter|longer|simpler)|explain more simply|give an example|"
+    r"summarize in \d+ points|expand(?:\s+(?:it|that))?|"
+    r"(?:explain|summarize)\s+(?:it|that|this)(?:\s+further)?|(?:translate|explain|answer)\s+(?:it\s+)?in\s+(?:tamil|english|hindi))\s*[.!?]*$",
     re.IGNORECASE,
 )
 _GREETING_RE = re.compile(
@@ -219,7 +220,23 @@ def _build_followup_retrieval_query(
     """Deterministically enrich ambiguous short follow-ups with the prior user turn."""
     cleaned = current_query.strip()
     words = cleaned.split()
-    needs_context = len(words) <= 9 or bool(_FOLLOWUP_TRIGGER_RE.search(cleaned))
+    needs_context = (
+        bool(_FOLLOWUP_TRIGGER_RE.search(cleaned))
+        or bool(_FORMAT_ONLY_RE.fullmatch(cleaned))
+        or (
+            len(words) <= 3
+            and cleaned.lower().rstrip("?.!")
+            in {
+                "why",
+                "how",
+                "examples",
+                "more examples",
+                "give examples",
+                "tell me more",
+                "continue",
+            }
+        )
+    )
     if not needs_context:
         return cleaned
 
@@ -548,6 +565,11 @@ def _execute_grounded_chat_locked(
     generation_question = cleaned_query
     if _FORMAT_ONLY_RE.fullmatch(cleaned_query) and retrieval_query != cleaned_query:
         generation_question = f"Previous topic: {retrieval_query}\nCurrent request: {cleaned_query}"
+    language = {"en": "English", "ta": "Tamil", "hi": "Hindi"}.get(payload.answer_language)
+    if language:
+        generation_question += (
+            f"\nRespond in {language}; keep source quotes verbatim in their original language."
+        )
 
     # Phase 2: Execute retrieval (enforces ready status, session ownership, and PG revalidation)
     retrieval_resp = execute_retrieval_search(

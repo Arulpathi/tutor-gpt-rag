@@ -7,11 +7,13 @@ from uuid import UUID
 
 import anyio
 from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend.app.core.config import Settings
 from backend.app.core.errors import (
+    AppError,
     NotFoundError,
     ServiceBusyError,
     UnauthorizedError,
@@ -275,7 +277,7 @@ async def chat_with_documents(
     payload: ChatRequest,
     session: SessionRecord = Depends(get_current_session),
     db: Session = Depends(get_db),
-) -> ChatResponse:
+) -> ChatResponse | StreamingResponse:
     """Execute multi-turn retrieval-grounded LLM Q&A with deterministic citation validation."""
     del db
     settings: Settings = request.app.state.settings
@@ -290,40 +292,107 @@ async def chat_with_documents(
         request.app.state, "conversation_turn_guard", None
     )
 
-    try:
-        await asyncio.wait_for(semaphore.acquire(), timeout=0.05)
-    except TimeoutError as exc:
-        raise ServiceBusyError(
-            "LLM generation capacity is currently busy. Please retry shortly."
-        ) from exc
+    session_id = session.id
 
-    try:
-        if payload.chat_mode == "general":
+    async def run_turn(emit=None) -> ChatResponse:
+        try:
+            await asyncio.wait_for(semaphore.acquire(), timeout=0.05)
+        except TimeoutError as exc:
+            raise ServiceBusyError(
+                "LLM generation capacity is currently busy. Please retry shortly."
+            ) from exc
+        try:
+            if payload.chat_mode == "general":
+                return await anyio.to_thread.run_sync(
+                    partial(
+                        execute_general_chat,
+                        session_factory,
+                        session_id=session_id,
+                        payload=payload,
+                        settings=settings,
+                        rate_limiter=rate_limiter,
+                        conversation_guard=conversation_guard,
+                        emit=emit,
+                    )
+                )
             return await anyio.to_thread.run_sync(
                 partial(
-                    execute_general_chat,
+                    execute_grounded_chat,
                     session_factory,
-                    session_id=session.id,
+                    session_id=session_id,
                     payload=payload,
                     settings=settings,
+                    embedding_provider=embedding_provider,
+                    vector_store=vector_store,
+                    bm25_cache=bm25_cache,
+                    llm_provider=llm_provider,
                     rate_limiter=rate_limiter,
                     conversation_guard=conversation_guard,
                 )
             )
-        return await anyio.to_thread.run_sync(
-            partial(
-                execute_grounded_chat,
-                session_factory,
-                session_id=session.id,
-                payload=payload,
-                settings=settings,
-                embedding_provider=embedding_provider,
-                vector_store=vector_store,
-                bm25_cache=bm25_cache,
-                llm_provider=llm_provider,
-                rate_limiter=rate_limiter,
-                conversation_guard=conversation_guard,
+        finally:
+            semaphore.release()
+
+    if request.headers.get("accept") != "application/x-ndjson":
+        return await run_turn()
+
+    # Only general model content deltas are exposed. Grounded answers remain withheld
+    # until persisted and citation-verified. The worker retains its semaphore on disconnect.
+    queue: asyncio.Queue[dict] = asyncio.Queue()
+    loop = asyncio.get_running_loop()
+    connected = True
+
+    def emit(event: str, text: str) -> None:
+        if connected:
+            loop.call_soon_threadsafe(queue.put_nowait, {"type": event, "text": text})
+
+    async def worker() -> None:
+        try:
+            answer = await run_turn(emit)
+            await queue.put({"type": "result", "data": answer.model_dump(mode="json")})
+        except AppError as exc:
+            await queue.put(
+                {
+                    "type": "error",
+                    "status": exc.status_code,
+                    "error_code": exc.error_code,
+                    "message": exc.message,
+                    "retry_after": exc.headers.get("Retry-After"),
+                }
             )
-        )
-    finally:
-        semaphore.release()
+        except Exception:
+            await queue.put(
+                {
+                    "type": "error",
+                    "status": 500,
+                    "error_code": "STREAM_FAILED",
+                    "message": "Could not complete the response. Check your chat before retrying.",
+                }
+            )
+
+    async def events():
+        nonlocal connected
+        task = asyncio.create_task(worker())
+        try:
+            yield json.dumps({"type": "status", "text": "Preparing your answer"}) + "\n"
+            while True:
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=5)
+                except TimeoutError:
+                    yield json.dumps({"type": "heartbeat"}) + "\n"
+                    continue
+                yield json.dumps(event, ensure_ascii=False) + "\n"
+                if event["type"] in ("result", "error"):
+                    break
+        finally:
+            connected = False
+            # Do not duplicate calls or release budget early if the browser disconnects.
+            # The bounded worker completes persistence and releases the semaphore itself.
+            if task.done():
+                await task
+
+    return StreamingResponse(
+        events(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )

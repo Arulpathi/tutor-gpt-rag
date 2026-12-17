@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Menu, PanelRight, X } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, ConfirmDialog } from "@/components/ui/primitives";
+import { LocalLibrary } from "./local-library";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ChatWorkspace } from "@/components/features/chat-workspace";
 import { ConsentDialog } from "@/components/features/consent-dialog";
@@ -57,12 +58,17 @@ export function WorkspaceShell() {
 
   const [selectedDocIds, setSelectedDocIds] = useState<string[]>([]);
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
-  const [messageLimit, setMessageLimit] = useState(50);
+  const [messageLimit, setMessageLimit] = useState(100);
   const [indexingDocIds, setIndexingDocIds] = useState<string[]>([]);
   const [retrievalMode, setRetrievalMode] = useState<RetrievalMode>("hybrid");
   const [chatMode, setChatMode] = useState<"documents" | "general">("documents");
   const [generalConsented, setGeneralConsented] = useState(false);
   const [generalFallback, setGeneralFallback] = useState(true);
+  const [answerLanguage, setAnswerLanguage] = useState<"auto"|"en"|"ta"|"hi">("auto");
+  const [streamText, setStreamText] = useState("");
+  const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
+  const [sidebarTab, setSidebarTab] = useState<"chats"|"documents">("chats");
+
 
   // Explicit opt-in external processing consent (NEVER defaulted to true!)
   const [externalConsented, setExternalConsented] = useState(false);
@@ -177,6 +183,8 @@ export function WorkspaceShell() {
     setGeneralConsented(false);
     setGeneralFallback(true);
     setChatMode("documents");
+    setStreamText("");
+    setPendingPrompt(null);
     setConsentDialogOpen(false);
     setPendingConsentQuery(null);
     setChatError(null);
@@ -376,7 +384,7 @@ export function WorkspaceShell() {
       }),
     onSuccess: async (created) => {
       setActiveConvId(created.id);
-      setMessageLimit(50);
+      setMessageLimit(100);
       setChatError(null);
       await queryClient.invalidateQueries({ queryKey: ["conversations"] });
     },
@@ -413,6 +421,7 @@ export function WorkspaceShell() {
         conversation_id: activeConvId,
         query: vars.queryText,
         chat_mode: chatMode,
+        answer_language: answerLanguage,
         general_processing_consented: chatMode === "general" && (vars.consented ?? generalConsented),
         allow_general_fallback: chatMode === "general" && generalFallback,
         document_ids: chatMode === "general" ? null : (selectedDocIds.length > 0 ? selectedDocIds : null),
@@ -420,6 +429,9 @@ export function WorkspaceShell() {
         top_k: 5,
         external_processing_consented: chatMode === "documents" && (vars.consented ?? externalConsented),
         allow_retrieval_fallback: true,
+      }, (delta, reset) => {
+        if (sessionGenerationRef.current !== vars.sessionGeneration) return;
+        setStreamText(prev => reset ? "" : prev + delta);
       });
     },
     onSuccess: async (res: ChatResponse, vars) => {
@@ -468,6 +480,8 @@ export function WorkspaceShell() {
   const handleSendQuery = async (queryText: string, consentedOverride?: boolean) => {
     if (sendChatMutation.isPending) return;
     setChatError(null);
+    setStreamText("");
+    setPendingPrompt(queryText);
     await sendChatMutation
       .mutateAsync({
         queryText,
@@ -475,6 +489,8 @@ export function WorkspaceShell() {
         sessionGeneration: sessionGenerationRef.current,
       })
       .catch(() => undefined);
+    setStreamText("");
+    setPendingPrompt(null);
   };
 
   const handleSearchRetrievalOnly = async (queryText: string) => {
@@ -550,8 +566,12 @@ export function WorkspaceShell() {
   const totalMessages = activeConversationQuery.data?.total_messages ?? messages.length;
 
   const sidebarBody = (
-    <div className="space-y-6 p-4">
-      <DocumentLibrary
+    <div className="space-y-5 p-4">
+      {chatMode === "general" && <div className="flex gap-1 rounded-xl bg-[var(--bg-muted)] p-1">
+        <Button size="sm" className="flex-1" variant={sidebarTab==="chats" ? "secondary":"ghost"} onClick={()=>setSidebarTab("chats")}>Chats</Button>
+        <Button size="sm" className="flex-1" variant={sidebarTab==="documents" ? "secondary":"ghost"} onClick={()=>setSidebarTab("documents")}>PDFs</Button>
+      </div>}
+      <div hidden={chatMode === "general" && sidebarTab !== "documents"}><DocumentLibrary
         documents={documents}
         session={sessionQuery.data ?? null}
         selectedDocIds={selectedDocIds}
@@ -569,7 +589,7 @@ export function WorkspaceShell() {
           setSwitchOpen(true);
         }}
         switchDisabled={switchBusy || demoLoading || sendChatMutation.isPending || indexingDocIds.length > 0}
-      />
+      /></div>
       <ConversationSidebar
         conversations={conversations}
         activeConversationId={activeConvId}
@@ -583,7 +603,7 @@ export function WorkspaceShell() {
           setSelectedEvidenceId(null);
           setRetrievalOnlyResults([]);
           setEvidenceOpen(false);
-          setMessageLimit(50);
+          setMessageLimit(100);
           setChatError(null);
           setMobileSidebarOpen(false);
         }}
@@ -600,7 +620,7 @@ export function WorkspaceShell() {
   );
 
   return (
-    <div className="flex h-screen flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)] overflow-hidden">
+    <div className="flex h-dvh flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)] overflow-hidden">
       {/* Application Header */}
       <header className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 sm:px-4 py-2.5 shrink-0">
         <div className="flex items-center gap-2">
@@ -624,10 +644,10 @@ export function WorkspaceShell() {
               <Menu className="h-4 w-4" aria-hidden="true" />
             )}
           </Button>
-          <div className="h-7 w-7 rounded-md bg-[var(--accent-primary)] text-white flex items-center justify-center font-bold text-xs">
+          <div className="h-9 w-9 rounded-xl bg-[var(--accent-primary)] text-white flex items-center justify-center font-bold text-xs">
             TG
           </div>
-          <h1 className="text-sm font-semibold tracking-tight">TutorGPT Workspace</h1>
+          <h1 className="text-base font-semibold tracking-tight">TutorGPT Workspace</h1>
           <Badge tone={activeSession?.mode === "personal" ? "success" : "indigo"} className="hidden sm:inline-flex">
             {activeSession?.mode === "personal" ? "Personal PDFs" : "Demo Mode"}
           </Badge>
@@ -663,6 +683,13 @@ export function WorkspaceShell() {
               Evidence ({drawerCitations.length || retrievalOnlyResults.length})
             </span>
           </Button>
+          <LocalLibrary getChat={activeConvId && messages.length && !sendChatMutation.isPending ? async () => {
+            const captured=sessionGenerationRef.current;
+            const data=await apiClient.getConversation(activeConvId, 100, 0);
+            if(captured!==sessionGenerationRef.current || deletedConvIdsRef.current.has(activeConvId) || data.total_messages>data.messages.length) throw new Error();
+            const {conversationMarkdown}=await import("@/lib/chat-export");
+            return conversationMarkdown(data.messages);
+          } : undefined}/>
           <ThemeToggle />
         </div>
       </header>
@@ -672,7 +699,7 @@ export function WorkspaceShell() {
         {/* Desktop left sidebar */}
         <aside
           aria-label="Document library and conversations"
-          className="hidden lg:block w-80 shrink-0 overflow-y-auto border-r border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+          className="hidden lg:block w-[280px] xl:w-[300px] shrink-0 overflow-y-auto border-r border-[var(--border-subtle)] bg-[var(--bg-surface)]"
         >
           {sidebarBody}
         </aside>
@@ -712,6 +739,19 @@ export function WorkspaceShell() {
             totalMessages={totalMessages}
             loadingConversation={activeConversationQuery.isLoading}
             sending={sendChatMutation.isPending}
+            pendingPrompt={pendingPrompt}
+            streamText={streamText}
+            answerLanguage={answerLanguage}
+            onChangeAnswerLanguage={setAnswerLanguage}
+            onExportConversation={async () => {
+              if (!activeConvId) return;
+              const captured = sessionGenerationRef.current;
+              const {messages: fullMessages} = await apiClient.getConversation(activeConvId, 100, 0);
+              if (captured !== sessionGenerationRef.current || deletedConvIdsRef.current.has(activeConvId)) return;
+              if (fullMessages.some(m=>m.citations.some(c=>deletedDocIdsRef.current.has(c.document_id) && !c.source_deleted))) return;
+              const {conversationMarkdown, downloadMarkdown} = await import("@/lib/chat-export");
+              downloadMarkdown("tutorgpt-conversation.md", conversationMarkdown(fullMessages));
+            }}
             readyDocuments={readyDocuments}
             selectedDocIds={selectedDocIds}
             retrievalMode={retrievalMode}
@@ -721,7 +761,7 @@ export function WorkspaceShell() {
               if (mode === chatMode || sendChatMutation.isPending || consentDialogOpen) return;
               setChatMode(mode);
               setActiveConvId(null);
-              setMessageLimit(50);
+              setMessageLimit(100);
               setChatError(null);
               setLastFailedQuery(null);
               setDrawerCitations([]);
@@ -736,7 +776,7 @@ export function WorkspaceShell() {
             lastFailedQuery={lastFailedQuery}
             onSendQuery={handleSendQuery}
             onSearchRetrievalOnly={handleSearchRetrievalOnly}
-            onLoadMoreMessages={async () => setMessageLimit((prev) => prev + 50)}
+            onLoadMoreMessages={async () => setMessageLimit((prev) => Math.min(200, prev + 50))}
             onInspectCitation={(cit, allCits) => {
               setDrawerCitations(allCits);
               setSelectedEvidenceId(cit.evidence_id);

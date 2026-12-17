@@ -2,45 +2,45 @@
 
 :root {
   color-scheme: light dark;
-  --bg-canvas: #f8fafc;
+  --bg-canvas: #f7f8f6;
   --bg-surface: #ffffff;
-  --bg-muted: #f1f5f9;
-  --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --border-subtle: #e2e8f0;
-  --accent-primary: #4f46e5;
-  --accent-hover: #4338ca;
-  --accent-soft: #eef2ff;
-  --accent-soft-text: #3730a3;
+  --bg-muted: #eef1ee;
+  --text-primary: #18251f;
+  --text-secondary: #586962;
+  --border-subtle: #dce4dd;
+  --accent-primary: #167653;
+  --accent-hover: #115c41;
+  --accent-soft: #e4f2ea;
+  --accent-soft-text: #145b41;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not(:has(> head > meta[name="color-scheme"][content="light"])) {
-    --bg-canvas: #090d16;
-    --bg-surface: #111827;
-    --bg-muted: #1e293b;
-    --text-primary: #f1f5f9;
-    --text-secondary: #94a3b8;
-    --border-subtle: #1f2937;
-    --accent-primary: #6366f1;
-    --accent-hover: #818cf8;
-    --accent-soft: rgba(99, 102, 241, 0.16);
-    --accent-soft-text: #c7d2fe;
+    --bg-canvas: #121814;
+    --bg-surface: #19231c;
+    --bg-muted: #26352b;
+    --text-primary: #eef1ee;
+    --text-secondary: #a9b9ac;
+    --border-subtle: #314135;
+    --accent-primary: #23845d;
+    --accent-hover: #2ca574;
+    --accent-soft: rgba(66, 170, 117, 0.15);
+    --accent-soft-text: #a9dfbf;
   }
 }
 
 :root:has(> head > meta[name="color-scheme"][content="dark"]) {
   color-scheme: dark;
-  --bg-canvas: #090d16;
-  --bg-surface: #111827;
-  --bg-muted: #1e293b;
-  --text-primary: #f1f5f9;
-  --text-secondary: #94a3b8;
-  --border-subtle: #1f2937;
-  --accent-primary: #6366f1;
-  --accent-hover: #818cf8;
-  --accent-soft: rgba(99, 102, 241, 0.16);
-  --accent-soft-text: #c7d2fe;
+  --bg-canvas: #121814;
+  --bg-surface: #19231c;
+  --bg-muted: #26352b;
+  --text-primary: #eef1ee;
+  --text-secondary: #a9b9ac;
+  --border-subtle: #314135;
+  --accent-primary: #23845d;
+  --accent-hover: #2ca574;
+  --accent-soft: rgba(66, 170, 117, 0.15);
+  --accent-soft-text: #a9dfbf;
 }
 
 :root:has(> head > meta[name="color-scheme"][content="light"]) {
@@ -97,3 +97,8 @@ dialog::backdrop {
     scroll-behavior: auto !important;
   }
 }
+
+.stream-cursor { display:inline-block; margin-left:3px; width:2px; height:1em; vertical-align:middle; background:var(--accent-primary); animation:blink 1s step-end infinite; }
+.stream-spinner { width:12px; height:12px; border:2px solid var(--border-subtle); border-top-color:var(--accent-primary); border-radius:50%; animation:spin 0.85s linear infinite; }
+@keyframes blink { 50% { opacity:0; } }
+@keyframes spin { to { transform:rotate(360deg); } }

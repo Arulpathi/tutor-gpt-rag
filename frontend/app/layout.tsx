@@ -14,9 +14,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "TutorGPT — Grounded Document Intelligence Workspace",
+  title: "TutorGPT — AI study partner",
   description:
-    "Citation-grounded RAG document intelligence workspace backed by FastAPI, Qdrant, FastEmbed, and PostgreSQL.",
+    "Ask questions, study PDFs with citations, and practice with quizzes and flashcards.",
 };
 
 const THEME_INIT_SCRIPT = `
