@@ -668,6 +668,8 @@ def _execute_grounded_chat_locked(
             + "\nREQUIRED OUTPUT LANGUAGE: "
             + instruction
             + " Only citations.quote must remain verbatim in the source language. "
+            "Copy a short continuous phrase directly from each cited block before "
+            "writing the translated claim. Never translate the quote or join fragments. "
             "Keep JSON keys and status in English.",
         )
 
@@ -855,6 +857,10 @@ def _execute_grounded_chat_locked(
                     active_messages = repair_messages
                     attempt_is_repair = True
                     continue
+            if script and failure == "QUOTE_MISMATCH" and payload.allow_retrieval_fallback:
+                # Discard the entire unverified response. Use only authorized excerpts.
+                last_schema_error = failure
+                break
             structured_answer = parsed_obj
             verification = candidate_verification
             last_schema_error = None

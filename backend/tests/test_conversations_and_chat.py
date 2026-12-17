@@ -7,6 +7,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -936,16 +937,18 @@ def test_bad_json_shows_only_real_source_passages(tmp_path: Path) -> None:
         assert "bad model output" not in str(body)
 
 
-def test_tamil_repair_keeps_original_source_quote(tmp_path: Path) -> None:
+@pytest.mark.parametrize("bad_quote", [False, True])
+def test_tamil_repair_keeps_original_source_quote(tmp_path: Path, bad_quote: bool) -> None:
     attempts = []
     quote = "Project planning defines scope."
 
     def respond(request):
         attempts.append(json.loads(request.content))
         claim = quote if len(attempts) == 1 else "திட்டமிடல் பணியின் எல்லையை வரையறுக்கிறது."
+        cited = "Invented phrase" if bad_quote else quote
         obj = {
             "status": "answered",
-            "segments": [{"claim": claim, "citations": [{"evidence_id": "E1", "quote": quote}]}],
+            "segments": [{"claim": claim, "citations": [{"evidence_id": "E1", "quote": cited}]}],
         }
         return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(obj)}}]})
 
@@ -969,8 +972,15 @@ def test_tamil_repair_keeps_original_source_quote(tmp_path: Path) -> None:
                 "answer_language": "ta",
             },
         ).json()
-        assert body["answer_status"] == "answered"
-        assert "திட்டமிடல்" in body["answer_text"]
+        if bad_quote:
+            assert body["answer_status"] == "retrieval_only_fallback"
+            assert body["error_code"] == "QUOTE_MISMATCH"
+            assert "தமிழில்" in body["answer_text"]
+            assert "Invented phrase" not in json.dumps(body)
+            assert "திட்டமிடல்" not in body["answer_text"]
+        else:
+            assert body["answer_status"] == "answered"
+            assert "திட்டமிடல்" in body["answer_text"]
         assert body["citations"][0]["excerpt"] == quote
         assert body["external_http_attempts"] == 2
         assert client.get("/api/v1/sessions/current").json()["ai_questions_used"] == 1
