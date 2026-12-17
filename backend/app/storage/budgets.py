@@ -7,6 +7,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
+from backend.app.core.config import Settings
 from backend.app.core.errors import RateLimitError
 from backend.app.core.security import ensure_utc
 from backend.app.storage.models import GlobalBudgetWindowRecord, utc_now
@@ -117,3 +118,36 @@ def consume_persistent_global_budget(
         )
         db.commit()
         return remaining
+
+
+def consume_persistent_llm_budgets_in_tx(db: Session, settings: Settings) -> None:
+    """Reserve one HTTP attempt across all enabled windows in one transaction."""
+    windows = [
+        (
+            "global:outbound_llm",
+            settings.llm_server_outbound_limit,
+            settings.llm_rate_limit_window_seconds,
+            "Shared AI request budget reached.",
+        ),
+        (
+            "global:outbound_llm_daily",
+            settings.llm_daily_outbound_limit,
+            86400,
+            "Shared daily AI request budget reached.",
+        ),
+        (
+            "global:outbound_llm_minute",
+            settings.llm_minute_outbound_limit,
+            60,
+            "Shared per-minute AI request budget reached.",
+        ),
+    ]
+    for key, limit, seconds, message in windows:
+        if limit is not None:
+            consume_persistent_global_budget_in_tx(
+                db,
+                budget_key=key,
+                limit=limit,
+                window_seconds=seconds,
+                error_message=message,
+            )

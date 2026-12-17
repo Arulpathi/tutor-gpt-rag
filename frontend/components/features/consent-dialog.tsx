@@ -82,7 +82,7 @@ function ConsentDialogInner({
         </li>
         <li>
           <strong className="text-[var(--text-primary)]">Temporary workspace:</strong> PDF text chunks are stored for your active
-          session. Personal sessions expire after 2 hours and data is cleaned up when the server
+          session. Personal sessions expire at the displayed time and data is cleaned up when the server
           is running. Reset Session deletes your active workspace, but cannot erase data already
           sent to Groq. Do not upload confidential, personal, or sensitive documents.
         </li>

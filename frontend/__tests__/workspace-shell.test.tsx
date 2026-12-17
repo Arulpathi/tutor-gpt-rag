@@ -69,6 +69,30 @@ describe("WorkspaceShell deletion, session reset failures, and in-flight isolati
     });
   });
 
+  it("offers a direct personal workspace switch without deleting demo data until confirmed", async () => {
+    let currentSession: SessionResponse = { ...MOCK_SESSION, mode: "demo", public_demo_only: true };
+    vi.spyOn(apiClient, "getCurrentSession").mockImplementation(async () => currentSession);
+    const deleteSpy = vi.spyOn(apiClient, "deleteCurrentSession").mockResolvedValue({
+      status: "deleted", session_id: "sess-1",
+    });
+    const createSpy = vi.spyOn(apiClient, "createSession").mockImplementation(async () => {
+      expect(deleteSpy).toHaveBeenCalledTimes(1);
+      currentSession = { ...MOCK_SESSION, session_id: "sess-2", document_count: 0 };
+      return currentSession;
+    });
+    renderWorkspace();
+    const switchButton = await screen.findByRole("button", { name: "Study My Documents" });
+    fireEvent.click(switchButton);
+    expect(screen.getByText(/permanently clears the current demo documents/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(deleteSpy).not.toHaveBeenCalled();
+    expect(createSpy).not.toHaveBeenCalled();
+    fireEvent.click(switchButton);
+    fireEvent.click(screen.getByRole("button", { name: "Clear Demo & Start Personal" }));
+    await waitFor(() => expect(createSpy).toHaveBeenCalledWith("personal"));
+    await waitFor(() => expect(screen.getByText("Personal PDFs")).toBeInTheDocument());
+  });
+
   it("stays in workspace and shows an error if server session deletion fails", async () => {
     vi.spyOn(apiClient, "deleteCurrentSession").mockRejectedValue(
       new ApiClientError("Database unavailable", { status: 500, errorCode: "INTERNAL_ERROR" }),

@@ -132,3 +132,41 @@ def test_llm_factory_and_create_app_perform_no_network_calls(
     assert isinstance(
         build_llm_provider(Settings(app_env="test", llm_provider="fake")), FakeLLMProvider
     )
+
+
+def test_strict_rejection_classified_without_leaking_provider_body(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from dataclasses import replace
+
+    from backend.app.providers.llm import ProviderStructuredOutputError
+
+    requests: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content))
+        return httpx.Response(
+            400,
+            json={
+                "error": {
+                    "code": "json_validate_failed",
+                    "message": "private question and api key",
+                    "failed_generation": "private document text",
+                }
+            },
+        )
+
+    with httpx.Client(
+        transport=httpx.MockTransport(handler), base_url="https://api.groq.com/openai/v1"
+    ) as client:
+        provider = GroqLLMProvider(api_key="test-key", client=client)
+        with pytest.raises(ProviderStructuredOutputError):
+            provider.generate(_sample_request())
+        assert len(requests) == 1  # No hidden HTTP retry.
+        assert requests[0]["reasoning_effort"] == "low"
+        assert "json_validate_failed" in caplog.text
+        assert "private" not in caplog.text
+        with pytest.raises(ProviderModelUnavailableError):
+            provider.generate(replace(_sample_request(), prefer_json_object=True))
+        assert requests[1]["response_format"] == {"type": "json_object"}
+        assert len(requests) == 2

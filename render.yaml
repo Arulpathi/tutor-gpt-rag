@@ -61,24 +61,25 @@ services:
         value: "180"
       - key: SESSION_CLEANUP_INTERVAL_SECONDS
         value: "300"
+      # Public personal mode enabled only after the P4/P4.1 capacity gates.
       - key: PUBLIC_DEMO_ONLY_MODE
-        value: "true"
-      - key: PERSONAL_WORKSPACE_ENABLED
         value: "false"
+      - key: PERSONAL_WORKSPACE_ENABLED
+        value: "true"
       - key: PERSONAL_MAX_DOCUMENTS_PER_SESSION
-        value: "2"
+        value: "4"
       - key: PERSONAL_MAX_UPLOAD_BYTES
-        value: "2097152"
+        value: "3145728"
       - key: PERSONAL_MAX_SESSION_STORAGE_BYTES
-        value: "4194304"
+        value: "12582912"
       - key: PERSONAL_MAX_PDF_PAGES
-        value: "20"
+        value: "30"
       - key: PERSONAL_MAX_CHUNKS_PER_DOC
-        value: "40"
+        value: "60"
       - key: PERSONAL_SESSION_TTL_SECONDS
-        value: "7200"
+        value: "21600"
       - key: PERSONAL_CHAT_TURN_LIMIT
-        value: "5"
+        value: "10"
       - key: GLOBAL_BUDGET_WINDOW_SECONDS
         value: "3600"
       - key: GLOBAL_MAX_PERSONAL_SESSIONS_PER_WINDOW
@@ -130,6 +131,10 @@ services:
       - key: LLM_SESSION_CHAT_TURN_LIMIT
         value: "20"
       - key: LLM_SERVER_OUTBOUND_LIMIT
-        value: "120"
+        value: "30"
+      - key: LLM_DAILY_OUTBOUND_LIMIT
+        value: "60"
+      - key: LLM_MINUTE_OUTBOUND_LIMIT
+        value: "6"
       - key: LLM_RATE_LIMIT_WINDOW_SECONDS
         value: "3600"

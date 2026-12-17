@@ -138,6 +138,9 @@ class Settings(BaseSettings):
     llm_session_chat_turn_limit: int = Field(default=20, ge=1, le=500)
     llm_server_outbound_limit: int = Field(default=120, ge=1, le=5000)
     llm_rate_limit_window_seconds: int = Field(default=3600, ge=1, le=86400)
+    # Optional additional shared provider windows; enabled for free-tier production.
+    llm_daily_outbound_limit: int | None = Field(default=None, ge=1, le=5000)
+    llm_minute_outbound_limit: int | None = Field(default=None, ge=1, le=1000)
 
     chat_history_max_messages: int = Field(default=6, ge=0, le=50)
     chat_evidence_max_tokens: int = Field(default=3000, ge=256, le=32000)

@@ -13,6 +13,9 @@ jobs:
     services:
       postgres:
         image: pgvector/pgvector:pg16
+        credentials:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
         env:
           POSTGRES_USER: tutorgpt
           POSTGRES_PASSWORD: tutorgpt_ci_password
@@ -26,6 +29,9 @@ jobs:
           --health-retries 5
       qdrant:
         image: qdrant/qdrant:v1.13.4
+        credentials:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
         ports:
           - 6333:6333
         options: >-
@@ -86,6 +92,17 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Authenticate Docker Hub image pulls
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -n "$DOCKERHUB_USERNAME" ] && [ -n "$DOCKERHUB_TOKEN" ]; then
+            printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USERNAME" --password-stdin
+          else
+            echo "Docker Hub credentials not configured; using anonymous image pulls."
+          fi
 
       - name: Build Docker image
         run: docker build -t tutor-gpt-rag:ci .
@@ -151,6 +168,9 @@ jobs:
     services:
       postgres:
         image: pgvector/pgvector:pg16
+        credentials:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
         env:
           POSTGRES_USER: tutorgpt
           POSTGRES_PASSWORD: tutorgpt_ci_password
@@ -164,6 +184,9 @@ jobs:
           --health-retries 5
       qdrant:
         image: qdrant/qdrant:v1.13.4
+        credentials:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
         ports:
           - 6333:6333
         options: >-
@@ -236,6 +259,9 @@ jobs:
     services:
       postgres:
         image: pgvector/pgvector:pg16
+        credentials:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
         env:
           POSTGRES_USER: tutorgpt
           POSTGRES_PASSWORD: tutorgpt_ci_password

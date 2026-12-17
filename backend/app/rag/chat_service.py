@@ -27,6 +27,7 @@ from backend.app.providers.llm import (
     LLMMessage,
     LLMProvider,
     LLMProviderError,
+    ProviderStructuredOutputError,
     get_model_capabilities,
 )
 from backend.app.rag.bm25 import SessionBM25Cache
@@ -52,7 +53,7 @@ from backend.app.schemas.conversations import (
     ChatResponse,
     VerifiedCitation,
 )
-from backend.app.storage.budgets import consume_persistent_global_budget
+from backend.app.storage.budgets import consume_persistent_llm_budgets_in_tx
 from backend.app.storage.models import (
     ConversationMessageRecord,
     ConversationRecord,
@@ -594,13 +595,14 @@ def _execute_grounded_chat_locked(
     total_gen_latency = 0.0
     max_attempts = 1 + settings.groq_max_retries
     structured_answer = None
-    last_error: LLMProviderError | None = None
+    last_error: LLMProviderError | RateLimitError | None = None
     last_schema_error: str | None = None
     active_messages = prompt_messages
     effective_model_name = llm_provider.model_name
     attempt_is_retry = False
     attempt_is_repair = False
     session_question_counted = False
+    prefer_json_object = False
 
     while provider_invocations < max_attempts:
         validate_serialized_prompt_budget(
@@ -636,37 +638,35 @@ def _execute_grounded_chat_locked(
                         f"Session AI question limit ({effective_limits.max_ai_questions}) reached.",
                         retry_after_seconds=remaining_ttl,
                     )
-                locked_session.ai_questions_used += 1
-                db.commit()
-                session_question_counted = True
-
-        if is_external_provider:
-            allowed_global, global_retry_after = rate_limiter.check_and_record(
-                "outbound_llm:global",
-                limit=settings.llm_server_outbound_limit,
-                window_seconds=settings.llm_rate_limit_window_seconds,
-            )
-            if not allowed_global:
-                last_error = RateLimitError(  # type: ignore[assignment]
-                    "Server outbound LLM request budget exhausted. Please retry shortly.",
-                    retry_after_seconds=global_retry_after,
-                )
-                if payload.allow_retrieval_fallback:
-                    break
-                raise last_error
-            try:
-                consume_persistent_global_budget(
-                    session_factory,
-                    budget_key="global:outbound_llm",
+            if is_external_provider:
+                allowed_global, global_retry_after = rate_limiter.check_and_record(
+                    "outbound_llm:global",
                     limit=settings.llm_server_outbound_limit,
                     window_seconds=settings.llm_rate_limit_window_seconds,
-                    error_message="Server outbound AI request budget exhausted.",
                 )
-            except RateLimitError as budget_exc:
-                last_error = budget_exc  # type: ignore[assignment]
-                if payload.allow_retrieval_fallback:
-                    break
-                raise
+                if not allowed_global:
+                    last_error = RateLimitError(
+                        "Server outbound LLM request budget exhausted. Please retry shortly.",
+                        retry_after_seconds=global_retry_after,
+                    )
+                    if payload.allow_retrieval_fallback:
+                        break
+                    raise last_error
+                try:
+                    consume_persistent_llm_budgets_in_tx(db, settings)
+                except RateLimitError as budget_exc:
+                    last_error = budget_exc
+                    if payload.allow_retrieval_fallback:
+                        break
+                    raise
+            # Commit all shared counters and the first per-session question
+            # together, before transmission. A budget denial costs no question.
+            if not session_question_counted:
+                locked_session.ai_questions_used += 1
+                session_question_counted = True
+            db.commit()
+
+        if is_external_provider:
             external_http_attempts += 1
         else:
             fake_invocations += 1
@@ -687,15 +687,21 @@ def _execute_grounded_chat_locked(
                     response_json_schema=ANSWER_JSON_SCHEMA,
                     temperature=settings.groq_temperature,
                     max_tokens=settings.groq_max_output_tokens,
+                    prefer_json_object=prefer_json_object,
                 )
             )
         except LLMProviderError as exc:
             last_error = exc
             if exc.retryable and provider_invocations < max_attempts:
+                if isinstance(exc, ProviderStructuredOutputError):
+                    if prefer_json_object:
+                        break
+                    prefer_json_object = True
                 attempt_is_retry = True
                 continue
             break
 
+        last_error = None
         effective_model_name = gen_resp.model
         total_gen_latency += gen_resp.latency_ms
         if gen_resp.prompt_tokens is not None:
@@ -780,8 +786,14 @@ def _execute_grounded_chat_locked(
                 scope_doc_ids=resolved_scope_ids,
                 answer_status="retrieval_only_fallback",
                 answer_text=(
-                    "Answer synthesis is temporarily unavailable; displaying verified source "
-                    "excerpts retrieved directly from your indexed documents."
+                    (
+                        "The shared AI request limit has been reached. Try again later; "
+                        "you can still search your documents. "
+                        if isinstance(last_error, RateLimitError)
+                        or last_error.error_code == "LLM_PROVIDER_RATE_LIMITED"
+                        else "AI answer synthesis is temporarily unavailable. "
+                    )
+                    + "Displaying verified source excerpts from your indexed documents."
                 ),
                 segments=[],
                 citations=fallback_cits,

@@ -109,7 +109,7 @@ describe("DocumentLibrary lifecycle and deletion confirmation", () => {
     );
 
     expect(screen.getByText(/Public Demo Mode:/i)).toBeInTheDocument();
-    expect(screen.getByText(/PUBLIC_DEMO_ONLY_MODE=true/i)).toBeInTheDocument();
+    expect(screen.getByText(/Personal uploads are currently unavailable/i)).toBeInTheDocument();
     expect(screen.queryByText(/Drop PDF here/i)).toBeNull();
   });
 
@@ -163,4 +163,44 @@ describe("DocumentLibrary lifecycle and deletion confirmation", () => {
 
     await waitFor(() => expect(onUploadFile).toHaveBeenCalledTimes(2));
   });
+});
+
+it("prevents upload when the current session has reached its document limit", () => {
+  const onUploadFile = vi.fn();
+  render(
+    <DocumentLibrary
+      documents={[]}
+      session={{
+        session_id: "sess-personal-full",
+        mode: "personal",
+        expires_at: "2026-12-17T08:00:00Z",
+        csrf_token: "csrf",
+        document_count: 4,
+        storage_used_bytes: 4000000,
+        max_documents: 4,
+        max_storage_bytes: 12582912,
+        max_upload_bytes: 3145728,
+        max_pdf_pages: 30,
+        max_chunks_per_doc: 60,
+        ai_questions_used: 0,
+        max_ai_questions: 10,
+        public_demo_only: false,
+        personal_workspace_enabled: true,
+      }}
+      selectedDocIds={[]}
+      onToggleSelectDoc={vi.fn()}
+      onUploadFile={onUploadFile}
+      onIndexDocument={vi.fn()}
+      onDeleteDocument={vi.fn()}
+      indexingDocIds={[]}
+    />,
+  );
+  expect(screen.getByText(/Document limit reached/i)).toBeInTheDocument();
+  expect(screen.getByText(/Delete a document to free space/i)).toBeInTheDocument();
+  const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+  expect(fileInput).toBeDisabled();
+  fireEvent.change(fileInput, {
+    target: { files: [new File(["%PDF-1.4"], "extra.pdf", { type: "application/pdf" })] },
+  });
+  expect(onUploadFile).not.toHaveBeenCalled();
 });
