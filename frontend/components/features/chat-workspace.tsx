@@ -560,7 +560,7 @@ export function ChatWorkspace({
             </p>
           )}
           <label htmlFor="chat-query-input" className="sr-only">
-            Ask a question about your indexed documents
+            {isGeneral ? "Ask a general question" : "Ask a question about your indexed documents"}
           </label>
           <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-sm p-2 flex flex-col gap-2 focus-within:border-[var(--accent-primary)]">
             <textarea
