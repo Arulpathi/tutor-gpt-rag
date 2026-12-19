@@ -19,7 +19,7 @@ describe("General chat", () => {
     />);
     expect(screen.getByText("General AI: 2/30")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Excerpts Only" })).not.toBeInTheDocument();
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Explain Python" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Ask a general question" }), { target: { value: "Explain Python" } });
     fireEvent.click(screen.getByRole("button", { name: "Ask" }));
     expect(send).toHaveBeenCalledWith("Explain Python");
   });
